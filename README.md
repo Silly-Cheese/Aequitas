@@ -1,4 +1,4 @@
-# Aequitas — Generation 1
+# Aequitas — Generation 2
 A private, single-player judicial administration simulator. All cases, people and laws are fictional. This is not a real court system or legal advice.
 
 ## What works now
@@ -11,7 +11,23 @@ A private, single-player judicial administration simulator. All cases, people an
 - Simulation clock (advance 1–30 days), clerk inbox, audit register and editable judge display name.
 - Responsive judicial chambers UI with no external AI or Firebase Storage.
 
-Generation 2 will add formal document drafting, revisions, signatures, rulings, verdicts and printable forms. Generation 3 will add autonomous fictional litigation and substantive hearing/trial simulation. Generation 4 will expand appeals and precedent; Generation 5 will expand and refine the institution.
+## Generation 2 — formal judicial documents
+
+- Document workspace, motion register, per-case electronic files and a searchable template library of 36 structured instruments.
+- Document numbers, draft editing, optimistic concurrency, immutable version history, simulated judicial signatures and distinct signing/issuance stages.
+- Criminal and civil motions, responses, replies, motion rulings, verdicts, judgments, sentencing orders, warrants, subpoenas, appellate notices, briefs and opinions, clerk filings and chamber memoranda.
+- A formal motion is pending only after filing. Issuing a linked ruling atomically resolves the pending motion and records the outcome; withdrawing a pending motion preserves the original filing. Closing a case requires resolving its pending motions and scheduled proceedings.
+- Filed/issued text cannot be edited. Permitted corrections use a new, linked amendment with an atomic supersession record. Motion/ruling amendments are not supported; reconsideration is a separate eligible motion.
+- Sealing/unsealing is a confidential designation with a reason and retained history; the sole owner can still read all records. It is not encryption or a public access-control workflow.
+- Printable, case-captioned court documents (browser Print / Save as PDF), including draft/historical/withdrawn watermarks, simulated signatures and judicial seal. No uploaded files or stored PDFs.
+- Eight original fictional legal codes, citations and a searchable in-editor research panel. Full real-world legal authority is deliberately not included.
+- The future one-time bootstrap seeds two pending motions alongside the Generation 1 starter cases. No existing Firebase deployment or account setup is needed during development.
+
+Generation 3 will add autonomous fictional litigation and substantive hearing/trial simulation. Generation 4 will expand appeal linkage, review and precedent; Generation 5 will expand and refine the institution.
+
+## Deployment policy — defer until Generation 5
+
+**Do not deploy Firebase, enable live hosting, or initialize the production institution until all generations are complete.** The Generation 2 workflow validates pull requests and pushes, but only publishes GitHub Pages when manually dispatched from main. Keep the incremental branches stacked until the final release; Generation 1's original workflow is not the final release workflow. The steps below are retained for the final one-time deployment.
 
 ## First deployment (one time)
 
@@ -23,7 +39,7 @@ Generation 2 will add formal document drafting, revisions, signatures, rulings, 
 5. Firebase Cloud Functions deployment requires the Firebase Blaze billing plan. Review billing alerts/budgets in Google Cloud; no paid AI or Storage is needed. The Functions limit scales to at most two instances per function, but billing still depends on usage.
 
 ### PowerShell (Windows)
-Install Node.js 22 and Git first. Then, after the Generation 1 PR is merged:
+Install Node.js 22 and Git first. Then, after the final Generation 5 release has been merged to main:
 
 ```powershell
 git clone https://github.com/Silly-Cheese/Aequitas.git
@@ -39,7 +55,7 @@ npx -y firebase-tools@latest deploy --only firestore:rules,firestore:indexes,fun
 When the Firebase CLI requests `OWNER_UID`, paste the UID from Authentication. This is an identity identifier, not a password. Alternatively set it in `functions/.env.aequitas-ae21e` based on `functions/.env.example` (the file is ignored by Git). Do not use a public bootstrap secret or let the first arbitrary visitor claim ownership. Do not change OWNER_UID after initialization without an explicit ownership migration.
 
 ### GitHub Pages
-In [repository Pages settings](https://github.com/Silly-Cheese/Aequitas/settings/pages), select **GitHub Actions** as the source. The provided workflow builds and tests pull requests and deploys the frontend from `main`. If a deployment ran before Pages was enabled, rerun the workflow. Open [Aequitas](https://silly-cheese.github.io/Aequitas/), sign in with your Firebase account, confirm the judge name and click **Initialize Judicial System**. All fictional starter data is created in one transaction.
+In [repository Pages settings](https://github.com/Silly-Cheese/Aequitas/settings/pages), select **GitHub Actions** as the source. The provided workflow builds and tests pull requests/pushes. To deploy after Generation 5, open Actions > Verify and deploy GitHub Pages > Run workflow, choose `main`, and confirm. No automatic Pages deployment occurs on merge. Open [Aequitas](https://silly-cheese.github.io/Aequitas/), sign in with your Firebase account, confirm the judge name and click **Initialize Judicial System**. All fictional starter data is created in one transaction.
 
 GitHub hosts the frontend; the Firebase CLI deploys Functions and rules separately. No Storage service, bucket, API key secret, or service account key is required in GitHub. The Firebase web configuration is a public client identifier, not server authorization.
 
@@ -61,8 +77,18 @@ npx -y firebase-tools@latest emulators:start --only auth,firestore,functions
 ```
 Create an Auth emulator email/password user with the same UID as OWNER_UID (or set the env value to the generated UID and restart the emulator). In a second terminal, set `$env:VITE_USE_EMULATORS="true"` and run `npm run dev`. Emulator connectors are development-only; production builds cannot enable them.
 
+### Generation 2 isolated integration test
+
+The test below is strictly isolated to `demo-aequitas` and rejects missing emulator settings. Never run it against production. It creates a disposable owner and outsider, initializes only the demo database, checks unauthorized access and client write denial, files and issues a linked ruling, tests revisions/sealing, and amends a judgment. Use a clean demo emulator, install Java and Firebase CLI dependencies, and create (or temporarily edit) the ignored `functions/.env.local` with `OWNER_UID=emulator-owner`:
+
+```powershell
+npx -y firebase-tools@latest emulators:exec --project demo-aequitas --only auth,firestore,functions "node tests/emulator-paperwork.mjs"
+```
+
+Delete the temporary emulator env file after testing. This does not deploy or bootstrap the live Firebase project.
+
 ### Data model
-`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates and auditLogs. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Text records are individually bounded; file uploads are deliberately unsupported.
+`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates, documentRevisions and auditLogs. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Formal records carry a document number, exact template ID, bounded structured sections, state, revision/version, author, case link and optional motion/amendment links. Each mutation preserves an immutable version snapshot in documentRevisions. The server checks version, owner, same-case links, valid jurisdiction and signature before issuance. Text records are individually bounded; file uploads are deliberately unsupported.
 
 ### Security review
 Prototype deny-by-default Firestore rules only allow the owner to read the specified top-level collections. All client writes (including owner writes) to ownership, case status, counters, and any other records are denied; therefore client-side field omission, invalid transition, timestamp, update/creation, privilege escalation, counter replay, and subcollection attacks do not bypass the server APIs. Unauthorized users, including other authenticated users, cannot read the system or call authorized Functions. The Admin SDK bypasses rules intentionally, so each callable validates the configured owner and, for initialized operations, the recorded owner. The owner must review these rules and test emulator access before production use.
