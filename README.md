@@ -1,4 +1,4 @@
-# Aequitas — Generation 2
+# Aequitas — Generation 3
 A private, single-player judicial administration simulator. All cases, people and laws are fictional. This is not a real court system or legal advice.
 
 ## What works now
@@ -23,11 +23,23 @@ A private, single-player judicial administration simulator. All cases, people an
 - Eight original fictional legal codes, citations and a searchable in-editor research panel. Full real-world legal authority is deliberately not included.
 - The future one-time bootstrap seeds two pending motions alongside the Generation 1 starter cases. No existing Firebase deployment or account setup is needed during development.
 
-Generation 3 will add autonomous fictional litigation and substantive hearing/trial simulation. Generation 4 will expand appeal linkage, review and precedent; Generation 5 will expand and refine the institution.
+## Generation 3 — dynamic litigation and interactive courtroom
+
+- Ten original scenario families across criminal, civil, family, probate and municipal jurisdictions, varied fictional names and persistent counsel profiles. Generate one to three cases at once or let the recurring intake queue create new matters.
+- An event queue, manual simulation clock, configurable intake interval and pause/resume controls. When time advances, due events (party appearances/answers, motions, oppositions, replies, proposals, deadline reminders, status reports after written rulings and decisions) are processed in chronological order, up to 24 per call. A pending queue remains durable; use **Process due events** to continue a backlog. No background scheduler or paid AI; unattended real-time progression is intentionally not enabled.
+- Automatic formal filings use the Generation 2 templates, numbering, archival versions and motion links. Motion responses are skipped when their motion no longer awaits decision. Closed cases do not receive ordinary simulated filings. The original one-click future bootstrap seeds scenario materials and scheduled events alongside the four starter cases and two initial motions.
+- Deadlines can be generated with filings or set manually; automatic filings complete their deadlines, unresolved manual deadlines become overdue on the following simulated day and the judge may complete/waive them with a reason. Cases close only after scheduled proceedings, pending motions and pending proposals are resolved; remaining deadlines are cancelled with an audit trail.
+- Case-specific evidence registers and witness lists; add text-only exhibits/witnesses, offer exhibits in court, enter reasons for admission/exclusion/limitation, conduct direct/cross/judicial examinations and record objections. Scripted answers are confined to the pre-existing fictional statement and limitations.
+- Persisted bench or eligible criminal/civil jury trial sessions, opening, evidence, testimony, arguments and deliberation stages; recess/reconvene; jury seat and replacement controls; advisory jury recommendation based only on case-record admitted/limited evidence and testimony. The scoring is a game mechanic, not a legal standard. No verdict is automatically issued.
+- Sequential append-only transcripts with browser printing, concluding minutes, and docket completion. A completed trial leaves the case under advisement so the judge can draft the actual verdict, judgment or order.
+- Simulated settlement and negotiated disposition filings; accept for review, reject or request up to two revised versions. Written explanation and prior proposal version remain in the case record. Acceptance is not automatically a binding settlement, guilty plea, sentence or judgment.
+- Six additional formal templates (42 total) and courtroom-specific fictional procedural authority (nine codes total). Counsel names and strategic tendencies recur across cases. No external AI, uploads, real legal authority or Firebase Storage.
+
+Generation 4 will expand appeal linkage, review and precedent; Generation 5 will expand and refine the institution.
 
 ## Deployment policy — defer until Generation 5
 
-**Do not deploy Firebase, enable live hosting, or initialize the production institution until all generations are complete.** The Generation 2 workflow validates pull requests and pushes, but only publishes GitHub Pages when manually dispatched from main. Keep the incremental branches stacked until the final release; Generation 1's original workflow is not the final release workflow. The steps below are retained for the final one-time deployment.
+**Do not deploy Firebase, enable live hosting, or initialize the production institution until all generations are complete.** The current workflow validates pull requests and pushes, but only publishes GitHub Pages when manually dispatched from main. Keep the incremental branches stacked until the final release; Generation 1's original workflow is not the final release workflow. The steps below are retained for the final one-time deployment.
 
 ## First deployment (one time)
 
@@ -87,8 +99,14 @@ npx -y firebase-tools@latest emulators:exec --project demo-aequitas --only auth,
 
 Delete the temporary emulator env file after testing. This does not deploy or bootstrap the live Firebase project.
 
+### Generation 3 tests
+
+`npm run check` runs the Generation 1–3 domain regression tests, an in-memory transactional service suite, TypeScript/Vite and Functions checks. The transaction adapter exercises generated case intake, idempotent requests, queue progression, recurring intake, paused automation, deadlines, post-ruling reports, evidence and witness proceedings, jury replacement/return and concluded minutes. It rejects duplicate document creates and reads after writes, but it is **not** a substitute for the real Firebase emulator or security-rule testing.
+
+The standard Firestore composite index in `firestore.indexes.json` supports the due-event query by status and date. The current environment has Java 21; Firebase CLI 16's emulator requires Java 25, so local Firebase emulator verification remains deferred. Nothing is deployed or initialized in production until the final generation.
+
 ### Data model
-`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates, documentRevisions and auditLogs. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Formal records carry a document number, exact template ID, bounded structured sections, state, revision/version, author, case link and optional motion/amendment links. Each mutation preserves an immutable version snapshot in documentRevisions. The server checks version, owner, same-case links, valid jurisdiction and signature before issuance. Text records are individually bounded; file uploads are deliberately unsupported.
+`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates, documentRevisions, auditLogs, simulationEvents, caseDeadlines, caseOffers, evidence, witnesses, hearings and hearingTranscript. Simulation request receipts are server-only. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Formal records carry a document number, exact template ID, bounded structured sections, state, revision/version, author, case link and optional motion/amendment links. Each mutation preserves an immutable version snapshot in documentRevisions. The server checks version, owner, same-case links, valid jurisdiction and signature before issuance. Each simulation event is transactionally processed once. Hearing IDs equal docket IDs; each transcript entry is numbered per hearing and is append-only. Case material and offer review actions are same-case validated. The courtroom state machine prevents bypassing required steps or altering concluded sessions. Text records are individually bounded; file uploads are deliberately unsupported.
 
 ### Security review
 Prototype deny-by-default Firestore rules only allow the owner to read the specified top-level collections. All client writes (including owner writes) to ownership, case status, counters, and any other records are denied; therefore client-side field omission, invalid transition, timestamp, update/creation, privilege escalation, counter replay, and subcollection attacks do not bypass the server APIs. Unauthorized users, including other authenticated users, cannot read the system or call authorized Functions. The Admin SDK bypasses rules intentionally, so each callable validates the configured owner and, for initialized operations, the recorded owner. The owner must review these rules and test emulator access before production use.
