@@ -85,7 +85,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
      }else if(['opposition','reply'].includes(event.kind)&&(!related||!isPendingMotion(related)||related.caseId!==c.number)){
        skip('The linked motion is no longer awaiting disposition.');
        if(deadline)tx.update(ref('caseDeadlines',event.id),{status:'Cancelled',resolvedDate:cfg.simulationDate,reason:outcome});
-     }else if(['post-ruling','post-decision'].includes(event.kind)&&(!related||related.state!=='Issued'||related.caseId!==c.number)){
+     }else if(['post-ruling','post-decision'].includes(event.kind)&&(!related||related.state!=='Issued'||related.supersededById||related.caseId!==c.number)){
        skip('The related instrument is not issued.');
      }else{
        const plan=filingForEvent(event,c,related);

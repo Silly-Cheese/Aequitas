@@ -255,3 +255,15 @@
 @media(max-width:400px){.autofill-head{padding:10px;gap:6px}.autofill-icon{width:30px;height:30px}.autofill-body{padding:10px}.autofill-head .btn{padding:7px 9px}}
 
 .autofill-source-record{margin-top:9px;border-top:1px solid #dce5ec;padding-top:9px}.autofill-source-record>strong{font-size:12px;color:#2e506a}
+
+/* Appellate-directed verdict and sentencing workflow. */
+.appeal-sentence-banner{display:flex;align-items:center;gap:16px;background:#f6f8fc;border:1px solid #d2dce9;border-left:4px solid #426786;padding:17px 19px;border-radius:8px;margin:0 0 20px}
+.appeal-sentence-icon{display:grid;place-items:center;width:44px;height:44px;flex:none;background:#e3edf7;color:#285473;border-radius:9px}
+.appeal-sentence-banner>div:nth-child(2){flex:1;min-width:0}
+.appeal-sentence-banner strong{font-size:16px;color:#203d57}
+.appeal-sentence-banner p{margin:5px 0 9px;color:#4f6376;font-size:13px;line-height:1.5}
+.appeal-sentence-banner .inline{gap:12px}
+.appeal-sentence-banner .btn{flex:none}
+.verdict-change-result{display:flex;gap:12px;align-items:flex-start;padding:14px;margin:0 0 15px;color:#254e6c;background:#edf5f0;border:1px solid #d4e5dc;border-radius:8px}
+.verdict-change-result svg{flex:none;color:#357454}.verdict-change-result h3{font-size:15px;color:#25483b;margin:0 0 5px}.verdict-change-result p{font-size:13px;line-height:1.5;color:#496759;margin:0}
+@media(max-width:750px){.appeal-sentence-banner{flex-wrap:wrap;align-items:flex-start;padding:13px;gap:10px}.appeal-sentence-banner>.btn{width:100%;justify-content:center}}
