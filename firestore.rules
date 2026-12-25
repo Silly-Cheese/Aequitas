@@ -6,6 +6,8 @@ service cloud.firestore {
     // cases, caseDocuments, dockets, participants, courts, notifications,
     // legalCodes, documentTemplates, auditLogs: owner-visible simulation records.
     // documentRevisions: server-created immutable snapshots, one record per document version.
+    // litigation: evidence, witnesses, hearings, hearingTranscript, caseDeadlines, caseOffers, simulationEvents.
+    // simulationRequests are server-only idempotency receipts.
     // All mutations are validated by callable Functions using Admin SDK;
     // no client may create, update, delete or grant ownership.
     function isAuthenticated() { return request.auth != null; }
@@ -18,7 +20,7 @@ service cloud.firestore {
     match /{collection}/{id} {
       allow read: if isOwner() && collection in [
         'cases', 'caseDocuments', 'dockets', 'participants', 'courts',
-        'notifications', 'auditLogs', 'legalCodes', 'documentTemplates', 'documentRevisions'
+        'notifications', 'auditLogs', 'legalCodes', 'documentTemplates', 'documentRevisions', 'evidence', 'witnesses', 'hearings', 'hearingTranscript', 'caseDeadlines', 'caseOffers', 'simulationEvents'
       ];
       allow write: if false;
     }

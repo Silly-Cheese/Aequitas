@@ -1104,5 +1104,142 @@
       }
     ],
     "closedAllowed": true
+  },
+  {
+    "id": "appearance",
+    "title": "Appearance and response to allegations",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appearance and counsel",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Response to allegations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested procedure",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "status-report",
+    "title": "Procedural status report",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Related proceeding or decision",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Party position and status",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested next steps",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "plea-proposal",
+    "title": "Proposed negotiated disposition",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Proposed disposition",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Conditions and reservations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested judicial review",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "settlement-proposal",
+    "title": "Proposed settlement",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Disputed matter",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Proposed terms",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested judicial review",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "jury-return",
+    "title": "Simulated jury return",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Jury panel",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Recorded recommendation",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Judicial action pending",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "trial-minutes",
+    "title": "Trial minutes",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appearances and session",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Proceedings and evidentiary record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition or result",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Further proceedings",
+        "required": true
+      }
+    ]
   }
 ]

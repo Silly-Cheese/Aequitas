@@ -3,6 +3,8 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
+import {createLitigationService} from './litigationService.js';
+import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
 import { LEGAL_CODES } from './legalCodes.js';
 import { INITIAL_DAY, COURTS, PEOPLE, SEED_CASES, makeCase, advanceDate, dateOnly, bounded, canTransition } from './domain.js';
 
@@ -10,7 +12,7 @@ initializeApp();
 const db=getFirestore();
 const ownerUID=defineString('OWNER_UID',{description:'Firebase Authentication UID of the sole Aequitas owner'});
 const ownerRef=db.doc('system/owner'), configRef=db.doc('system/config');
-const options={region:'us-central1',maxInstances:2};
+const options={region:'us-central1',maxInstances:2,timeoutSeconds:120};
 const now=()=>FieldValue.serverTimestamp();
 function authorized(request){
   if(!request.auth) throw new HttpsError('unauthenticated','Sign in to continue.');
@@ -29,6 +31,8 @@ function notice(tx,day,title,body,caseId=null){
 }
 function identifier(value){return input(()=>{if(typeof value!=='string'||! /^[A-Za-z0-9_-]{1,100}$/.test(value))throw Error('Invalid record identifier.');return value})}
 function signed(fn){return onCall(options,async request=>{const uid=authorized(request);return fn(request.data??{},uid);})}
+const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
+export const {configureSimulation,processSimulationEvents,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const session = signed(async(_data,uid)=>{
   const o=await ownerRef.get();
   if(o.exists && o.data().uid!==uid)throw new HttpsError('permission-denied','The existing institution belongs to another UID. Do not reassign it without a migration.');
@@ -42,19 +46,20 @@ export const initializeInstitution = signed(async(data,uid)=>{
     // Prevent replacement of a partial or manually installed database.
     const config=await tx.get(configRef);
     if(config.exists)throw new HttpsError('failed-precondition','Existing configuration needs manual review.');
-    tx.create(ownerRef,{uid,schemaVersion:2,createdAt:now()});
-    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,schemaVersion:2,createdAt:now()});
+    tx.create(ownerRef,{uid,schemaVersion:3,createdAt:now()});
+    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,automationEnabled:true,autoIntake:true,intakeInterval:3,schemaVersion:3,createdAt:now()});
     for(const {id,...court} of COURTS)tx.create(db.doc('courts/'+id),court);
-    for(const {id,...person} of PEOPLE)tx.create(db.doc('participants/'+id),person);
+    for(const {id,...person} of PEOPLE)tx.create(db.doc('participants/'+id),{...person,...(COUNSEL_PROFILES[id]?{strategy:COUNSEL_PROFILES[id].strategy}:{})});
     for(const {id,...code} of LEGAL_CODES)tx.create(db.doc('legalCodes/'+id),code);
     for(const {id,...template} of TEMPLATES)tx.create(db.doc('documentTemplates/'+id),template);
     for(let i=0;i<SEED_CASES.length;i++){
-      const seed=SEED_CASES[i], c=makeCase(seed,INITIAL_DAY,i+1), caseId=c.number;
+      const seed=SEED_CASES[i], base=makeCase(seed,INITIAL_DAY,i+1), c={...base,scenarioId:['entry','delivery','estate','license'][i],...litigation.counselIds(base)}, caseId=c.number;
       tx.create(db.doc('cases/'+caseId),{...c,status:seed.status,createdAt:now(),updatedAt:now()});
       tx.create(db.doc('caseDocuments/'+caseId+'-initial'),{caseId,title:seed.filing,type:'Initial filing',body:seed.body,author:seed.sender,date:INITIAL_DAY,createdAt:now()});
-      tx.create(db.doc('dockets/'+caseId+'-hearing'),{caseId,title:seed.hearing,date:advanceDate(INITIAL_DAY,seed.offset),time:'09:00',status:'Scheduled',courtId:c.courtId,createdAt:now()});
+      tx.create(db.doc('dockets/'+caseId+'-hearing'),{caseId,title:seed.hearing,kind:i===0?'Arraignment':i===1?'Conference':'Review',date:advanceDate(INITIAL_DAY,seed.offset),time:'09:00',status:'Scheduled',courtId:c.courtId,createdAt:now()});
       notice(tx,INITIAL_DAY,'New filing: '+c.number,seed.filing+' received from '+seed.sender+'.',caseId);
       audit(tx,uid,INITIAL_DAY,'Case opened',c.title,caseId);
+      litigation.seed(tx,c,INITIAL_DAY,{starterMotion:i<2?'starter-motion-'+(i+1):null,scenarioId:c.scenarioId,sequence:i+1});
       if(i<2){
         const t=templateFor(i===0?'motion-suppress':'motion-continue');
         const sections=i===0?{s1:'A written statement attributed to the accused.',s2:'The defense contests the circumstances in which the statement was obtained. The record does not establish all relevant facts.',s3:'The defense requests review under fictional ACRP § 3.04 and ARE § 4.02.',s4:'Exclude the statement or set a hearing for consideration.'}:{s1:'Initial status conference.',s2:'Counsel asks for additional time to review the delivery and billing records.',s3:'Continue the conference to a later date.'};
@@ -68,6 +73,7 @@ export const initializeInstitution = signed(async(data,uid)=>{
         audit(tx,uid,INITIAL_DAY,'Motion filed',number+' · '+t.title,caseId);
       }
     }
+    litigation.seedArrival(tx,INITIAL_DAY);
     audit(tx,uid,INITIAL_DAY,'Institution initialized','Created fictional courts and starter docket.');
     return {initialized:true,created:true};
   });
@@ -75,10 +81,11 @@ export const initializeInstitution = signed(async(data,uid)=>{
 export const createCase = signed(async(data,uid)=>db.runTransaction(async tx=>{
   const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);
   assertOwner(owner,uid); const cfg=required(config);
-  const c=input(()=>makeCase(data,cfg.simulationDate,cfg.nextCaseSequence));
+  const base=input(()=>makeCase(data,cfg.simulationDate,cfg.nextCaseSequence));const c={...base,...litigation.counselIds(base)};
   const ref=db.doc('cases/'+c.number);
   tx.create(ref,{...c,createdAt:now(),updatedAt:now()});
   tx.create(db.collection('caseDocuments').doc(),{caseId:ref.id,title:'Case initiation',type:'Initial filing',body:c.summary,author:'Office of the Clerk',date:cfg.simulationDate,createdAt:now()});
+  litigation.seed(tx,c,cfg.simulationDate,{sequence:cfg.nextCaseSequence});
   tx.update(configRef,{nextCaseSequence:cfg.nextCaseSequence+1});
   audit(tx,uid,cfg.simulationDate,'Case opened',c.title,ref.id);
   notice(tx,cfg.simulationDate,'Case opened: '+c.number,c.title,ref.id);
@@ -96,6 +103,9 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
     if(q.docs.some(d=>d.data().status==='Scheduled'))throw new HttpsError('failed-precondition','Complete or cancel scheduled proceedings before closing this case.');
     const records=await tx.get(db.collection('caseDocuments').where('caseId','==',caseId));
     if(records.docs.some(d=>isPendingMotion(d.data())))throw new HttpsError('failed-precondition','Resolve or withdraw pending motions before closing this case.');
+    const [deadlines,offers]=await Promise.all([tx.get(db.collection('caseDeadlines').where('caseId','==',caseId)),tx.get(db.collection('caseOffers').where('caseId','==',caseId))]);
+    if(offers.docs.some(d=>d.data().status==='Pending'))throw new HttpsError('failed-precondition','Review outstanding proposed dispositions before closing the case.');
+    for(const d of deadlines.docs)if(['Open','Overdue'].includes(d.data().status))tx.update(d.ref,{status:'Cancelled',reason:'Case closed.',resolvedDate:cfg.simulationDate});
   }
   tx.update(ref,{status:data.status,updatedDate:cfg.simulationDate,updatedAt:now()});
   tx.create(db.collection('caseDocuments').doc(),{caseId,title:'Status change: '+data.status,type:'Clerk record',body:reason,author:cfg.judgeName,date:cfg.simulationDate,createdAt:now()});
@@ -121,15 +131,17 @@ export const scheduleProceeding = signed(async(data,uid)=>db.runTransaction(asyn
   if(c.status==='Closed')throw new HttpsError('failed-precondition','Cannot schedule a closed case.');
   const date=input(()=>dateOnly(data.date)),title=input(()=>bounded(data.title,'Proceeding',180));
   if(date<cfg.simulationDate || typeof data.time!=='string'||! /^([01]\d|2[0-3]):[0-5]\d$/.test(data.time))throw new HttpsError('invalid-argument','Select a valid future date and time.');
-  tx.create(db.collection('dockets').doc(),{caseId,title,date,time:data.time,status:'Scheduled',courtId:c.courtId,createdAt:now()});
+  const kind=data.kind??'Conference';if(!PROCEEDING_KINDS.includes(kind))throw new HttpsError('invalid-argument','Choose a valid proceeding type.');
+  tx.create(db.collection('dockets').doc(),{caseId,title,kind,date,time:data.time,status:'Scheduled',courtId:c.courtId,createdAt:now()});
   tx.update(ref,{updatedDate:cfg.simulationDate,updatedAt:now()});
   audit(tx,uid,cfg.simulationDate,'Proceeding scheduled',title+' · '+date,caseId);
   notice(tx,cfg.simulationDate,'Proceeding scheduled',title+' on '+date+' at '+data.time+'.',caseId);
   return {ok:true};
 }));
 export const resolveProceeding = signed(async(data,uid)=>db.runTransaction(async tx=>{
-  const ref=db.doc('dockets/'+identifier(data.id));
-  const [owner,config,record]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref)]);
+  const id=identifier(data.id),ref=db.doc('dockets/'+id);
+  const [owner,config,record,hearing]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref),tx.get(db.doc('hearings/'+id))]);
+  if(hearing.exists&&hearing.data().state!=='Concluded')throw new HttpsError('failed-precondition','Complete the active courtroom session first.');
   assertOwner(owner,uid);const cfg=required(config),d=required(record);
   if(d.status!=='Scheduled'||!['Completed','Cancelled'].includes(data.status))throw new HttpsError('failed-precondition','Only a scheduled proceeding may be completed or cancelled.');
   if(data.status==='Completed'&&d.date>cfg.simulationDate)throw new HttpsError('failed-precondition','Advance the simulation to the proceeding date first.');
@@ -144,13 +156,13 @@ export const markNotificationRead = signed(async(data,uid)=>db.runTransaction(as
   const [owner,record]=await Promise.all([tx.get(ownerRef),tx.get(ref)]);
   assertOwner(owner,uid);required(record);tx.update(ref,{read:true});return {ok:true};
 }));
-export const advanceSimulation = signed(async(data,uid)=>db.runTransaction(async tx=>{
-  const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);
-  assertOwner(owner,uid);const cfg=required(config),day=input(()=>advanceDate(cfg.simulationDate,data.days));
-  tx.update(configRef,{simulationDate:day});
-  audit(tx,uid,day,'Simulation advanced',cfg.simulationDate+' → '+day);
-  return {date:day};
-}));
+export const advanceSimulation = signed(async(data,uid)=>{
+  const day=await db.runTransaction(async tx=>{
+    const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);assertOwner(owner,uid);const cfg=required(config),day=input(()=>advanceDate(cfg.simulationDate,data.days));
+    tx.update(configRef,{simulationDate:day});audit(tx,uid,day,'Simulation advanced',cfg.simulationDate+' → '+day);return day;
+  });
+  try{return {date:day,...await litigation.process(uid)}}catch(e){console.error('Due event processing interrupted',e);return {date:day,warning:'Clock advanced. Some scheduled events could not be processed; use Process due events to retry safely.',backlog:true};}
+});
 export const updateProfile = signed(async(data,uid)=>db.runTransaction(async tx=>{
   const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);
   assertOwner(owner,uid);const cfg=required(config);
@@ -258,6 +270,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
         saveRecord(tx,db.doc('caseDocuments/'+old.id),old,'Superseded by amendment',day,cfg.judgeName,next.documentNumber);
         audit(tx,uid,day,'Document superseded',old.documentNumber+' → '+next.documentNumber,d.caseId);
       }
+      if(next.state==='Issued')litigation.afterDecision(tx,next,day);
       if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);
       tx.update(caseRef,{updatedDate:day,updatedAt:now()});
       break;
