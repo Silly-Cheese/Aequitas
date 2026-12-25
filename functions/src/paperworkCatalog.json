@@ -1,0 +1,1571 @@
+[
+  {
+    "id": "complaint",
+    "title": "Civil complaint",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Parties and jurisdiction",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Statement of facts",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Claims and legal grounds",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Certification of service",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Civil",
+      "Family",
+      "Probate"
+    ]
+  },
+  {
+    "id": "criminal-complaint",
+    "title": "Criminal complaint",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Jurisdiction and accused",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Allegations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Statutory grounds",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Requested proceedings",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Certification",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ]
+  },
+  {
+    "id": "indictment",
+    "title": "Indictment",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Accused and jurisdiction",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Counts and allegations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Applicable provisions",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Certification",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Criminal"
+    ]
+  },
+  {
+    "id": "answer",
+    "title": "Answer to complaint",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Admissions and denials",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Affirmative defenses",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested relief",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Certification of service",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "affidavit",
+    "title": "Affidavit or sworn statement",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Affiant and capacity",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Statement of facts",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Attestation",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "motion-dismiss",
+    "title": "Motion to dismiss",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Grounds and authorities",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Argument",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Certificate of service",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "motion-suppress",
+    "title": "Motion to suppress evidence",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Evidence challenged",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Factual background",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal grounds",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Certificate of service",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ]
+  },
+  {
+    "id": "motion-compel",
+    "title": "Motion to compel discovery",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Discovery requested",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Efforts to resolve",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal grounds",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Certificate of service",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "motion-continue",
+    "title": "Motion for continuance",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Proceeding affected",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Reason and anticipated duration",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested relief",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Certificate of service",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "motion-summary",
+    "title": "Motion for summary judgment",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Undisputed facts",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Legal grounds",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Argument",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Civil",
+      "Family",
+      "Probate"
+    ]
+  },
+  {
+    "id": "motion-reconsider",
+    "title": "Motion for reconsideration",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Decision challenged",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Grounds for reconsideration",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Supporting authority",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "motion-recuse",
+    "title": "Motion for recusal",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judicial assignment",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Grounds for recusal",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Supporting facts",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Requested relief",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "motion-general",
+    "title": "General motion",
+    "category": "Motion",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Facts and grounds",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Supporting authority",
+        "required": false
+      },
+      {
+        "key": "s4",
+        "label": "Relief requested",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "motion-response",
+    "title": "Response or opposition to motion",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Motion addressed",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Response and facts",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal argument",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Requested disposition",
+        "required": true
+      }
+    ],
+    "relation": "motion",
+    "closedAllowed": true
+  },
+  {
+    "id": "motion-reply",
+    "title": "Reply in support of motion",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Motion addressed",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Reply to opposition",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Argument",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Requested disposition",
+        "required": true
+      }
+    ],
+    "relation": "motion",
+    "closedAllowed": true
+  },
+  {
+    "id": "motion-ruling",
+    "title": "Order on motion",
+    "category": "Judicial ruling",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings of fact",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Conclusions of law",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Analysis",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "relation": "ruling",
+    "closedAllowed": true,
+    "dispositions": [
+      "Granted",
+      "Denied",
+      "Granted in part",
+      "Dismissed as moot"
+    ]
+  },
+  {
+    "id": "scheduling-order",
+    "title": "Scheduling order",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Case management background",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Deadlines and required filings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Hearing arrangements",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "general-order",
+    "title": "Judicial order",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Background",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings or reasons",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "injunction",
+    "title": "Injunction",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Requested relief and background",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal basis",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Scope and duration",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Civil",
+      "Family",
+      "Probate"
+    ]
+  },
+  {
+    "id": "warrant",
+    "title": "Judicial warrant",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Application and basis",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Scope and limitations",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ]
+  },
+  {
+    "id": "subpoena",
+    "title": "Subpoena",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Person or entity directed",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Documents or testimony required",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Date and place",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Terms and limitations",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "findings",
+    "title": "Findings of fact and conclusions of law",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings of fact",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Conclusions of law",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Disposition",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "criminal-verdict",
+    "title": "Criminal verdict",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Charges before the court",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings and basis",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Verdict for each count",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Further proceedings",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ],
+    "dispositions": [
+      "Guilty",
+      "Not guilty",
+      "Mixed verdict"
+    ]
+  },
+  {
+    "id": "civil-verdict",
+    "title": "Civil verdict",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Claims considered",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Liability determination",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Relief or damages",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Civil",
+      "Family",
+      "Probate"
+    ],
+    "dispositions": [
+      "For claimant",
+      "For respondent",
+      "Mixed verdict"
+    ]
+  },
+  {
+    "id": "judgment",
+    "title": "Final judgment",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings and conclusions",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition and relief",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Costs and conditions",
+        "required": false
+      },
+      {
+        "key": "s5",
+        "label": "Entry of judgment",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "sentencing",
+    "title": "Sentencing order",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Convictions and verdict",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Considerations and findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Sentence and conditions",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Credit or review provisions",
+        "required": false
+      },
+      {
+        "key": "s5",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ]
+  },
+  {
+    "id": "probation",
+    "title": "Probation or supervision order",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Basis for supervision",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Conditions",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Duration and review",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal"
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "notice-appeal",
+    "title": "Notice of appeal",
+    "category": "Appeal filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judgment or order appealed",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Appellant and appellate court",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Scope of appeal",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Certificate of service",
+        "required": false
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "appellate-brief",
+    "title": "Appellate brief",
+    "category": "Appeal filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Questions presented",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Statement of case and facts",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Standard of review",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Argument",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Relief requested",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "appellate-opinion",
+    "title": "Appellate opinion",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Issues presented",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Standard of review",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Analysis",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Disposition",
+        "required": true
+      },
+      {
+        "key": "s6",
+        "label": "Separate opinions",
+        "required": false
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ],
+    "closedAllowed": true,
+    "dispositions": [
+      "Affirmed",
+      "Reversed",
+      "Modified",
+      "Remanded",
+      "Dismissed",
+      "Affirmed in part"
+    ]
+  },
+  {
+    "id": "appellate-mandate",
+    "title": "Appellate mandate",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appellate decision",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Instructions to lower court",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Operative mandate",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "hearing-minutes",
+    "title": "Hearing minutes",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appearances",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Proceedings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Exhibits and filings",
+        "required": false
+      },
+      {
+        "key": "s4",
+        "label": "Orders announced",
+        "required": false
+      },
+      {
+        "key": "s5",
+        "label": "Next steps",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "exhibit-record",
+    "title": "Exhibit record",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Exhibit identification",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Description and source",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Objections or rulings",
+        "required": false
+      },
+      {
+        "key": "s4",
+        "label": "Record status",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "service",
+    "title": "Certificate of service",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Document served",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Recipient and method",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Service date and certification",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "clerk-notice",
+    "title": "Notice from the clerk",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Subject and case history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Notice and required action",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Deadline or next proceeding",
+        "required": false
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "chambers-memo",
+    "title": "Chambers memorandum",
+    "category": "Chambers note",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Issue presented",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Research and considerations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Recommended next steps",
+        "required": false
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "appearance",
+    "title": "Appearance and response to allegations",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appearance and counsel",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Response to allegations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested procedure",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "status-report",
+    "title": "Procedural status report",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Related proceeding or decision",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Party position and status",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested next steps",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "plea-proposal",
+    "title": "Proposed negotiated disposition",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Proposed disposition",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Conditions and reservations",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested judicial review",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "settlement-proposal",
+    "title": "Proposed settlement",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Disputed matter",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Proposed terms",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Requested judicial review",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "jury-return",
+    "title": "Simulated jury return",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Jury panel",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Recorded recommendation",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Judicial action pending",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "trial-minutes",
+    "title": "Trial minutes",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appearances and session",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Proceedings and evidentiary record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition or result",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Further proceedings",
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "appellate-concurrence",
+    "title": "Concurring opinion",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Majority opinion",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Separate reasoning",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ]
+  },
+  {
+    "id": "appellate-dissent",
+    "title": "Dissenting opinion",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Majority opinion",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Separate reasoning",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ]
+  },
+  {
+    "id": "postjudgment-stay",
+    "title": "Order granting or denying stay",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judgment challenged",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings and legal grounds",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Scope, duration and conditions",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true,
+    "dispositions": [
+      "Stay granted",
+      "Stay denied",
+      "Stay lifted"
+    ]
+  },
+  {
+    "id": "postjudgment-enforcement",
+    "title": "Post-judgment enforcement order",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judgment and obligations",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Compliance record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Findings and relief",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative directions",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "postjudgment-correction",
+    "title": "Order correcting clerical error",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Original judgment",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Clerical error and record support",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Correction and limits",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "remand-order",
+    "title": "Order on remand",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appellate mandate",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Scope of remanded issues",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Further proceedings",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true,
+    "dispositions": [
+      "Further proceedings scheduled",
+      "Proceedings concluded"
+    ]
+  },
+  {
+    "id": "case-closure-order",
+    "title": "Order concluding proceedings",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history and operative decisions",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Outstanding issues and findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Basis for closure",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative direction",
+        "required": true
+      }
+    ],
+    "dispositions": [
+      "Proceedings concluded"
+    ]
+  },
+  {
+    "id": "compliance-report",
+    "title": "Compliance status report",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling order and obligation",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Steps taken and supporting record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Outstanding matters and requested action",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "judgment-satisfaction",
+    "title": "Acknowledgment of judgment satisfaction",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling judgment",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Performance and supporting record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Recorded satisfaction and limitations",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "postjudgment-review",
+    "title": "Order on post-judgment review",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling judgment and review request",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings on compliance",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal analysis",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative directions",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "certificate-record",
+    "title": "Certificate of record and docket",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Case and record range",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Records identified and exclusions",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Certification and date",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "bench-memorandum",
+    "title": "Bench memorandum on submitted issue",
+    "category": "Chambers note",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Questions presented",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Record and authorities",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Analysis and unresolved matters",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Recommended next action",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  }
+]

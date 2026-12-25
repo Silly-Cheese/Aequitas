@@ -1,0 +1,94 @@
+// Integration test for an ISOLATED demo project only. Never run against production.
+// Run with emulators:exec and OWNER_UID=emulator-owner (see README).
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {initializeApp,deleteApp} from 'firebase/app';
+import {getAuth,connectAuthEmulator,signInWithEmailAndPassword} from 'firebase/auth';
+import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocs,collection,setDoc,query,where} from 'firebase/firestore';
+import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
+import {templateFor} from '../functions/src/paperwork.js';
+const projectId='demo-aequitas';
+assert.ok(process.env.FIRESTORE_EMULATOR_HOST&&process.env.FIREBASE_AUTH_EMULATOR_HOST,'Emulators are required; no production fallback.');
+assert.equal(process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||projectId,projectId,'Only demo-aequitas is permitted.');
+const require=createRequire(new URL('../functions/package.json',import.meta.url));
+const adminApp=require('firebase-admin/app').initializeApp({projectId},'demo-test');
+const adminAuth=require('firebase-admin/auth').getAuth(adminApp);
+const clients=[];
+const cfg={apiKey:'demo-key',projectId,authDomain:projectId+'.firebaseapp.com'};
+const password='test-pass-local-only';
+async function client(uid){
+  const app=initializeApp(cfg,uid||'anonymous');clients.push(app);
+  const auth=getAuth(app),firestore=getFirestore(app),functions=getFunctions(app,'us-central1');
+  connectAuthEmulator(auth,'http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST,{disableWarnings:true});
+  const [host,port]=process.env.FIRESTORE_EMULATOR_HOST.split(':');connectFirestoreEmulator(firestore,host,Number(port));
+  connectFunctionsEmulator(functions,'127.0.0.1',5001);
+  if(uid){const email=uid+'@example.test';await adminAuth.createUser({uid,email,password});await signInWithEmailAndPassword(auth,email,password);}
+  return {db:firestore,call:async(name,data={})=>(await httpsCallable(functions,name)(data)).data};
+}
+try{
+ const anon=await client(),other=await client('other-user'),owner=await client('emulator-owner');
+ await assert.rejects(anon.call('session'));await assert.rejects(other.call('session'));
+ await assert.rejects(other.call('initializeInstitution',{judgeName:'Other'}));
+ assert.equal((await owner.call('session')).initialized,false);
+ assert.equal((await owner.call('initializeInstitution',{judgeName:'Demo Judge'})).created,true);
+ assert.equal((await owner.call('initializeInstitution',{judgeName:'Demo Judge'})).created,false);
+ assert.equal((await getDocs(collection(owner.db,'courts'))).size,4);
+ await assert.rejects(getDocs(collection(other.db,'caseDocuments')));
+ await assert.rejects(setDoc(doc(owner.db,'system','owner'),{uid:'other-user'}));
+ const motions=await getDocs(query(collection(owner.db,'caseDocuments'),where('motionStatus','==','Pending')));
+ assert.equal(motions.size,2);
+ const m=motions.docs[0],caseId=m.data().caseId,t=templateFor('motion-ruling');
+ const make=(t,title=t.title)=>({title,sections:Object.fromEntries(t.sections.map(s=>[s.key,'Test text for '+s.label])),authorRole:'partyB',disposition:t.dispositions?.[0]||''});
+ const payload={...make(t),caseId,templateId:t.id,relatedDocumentId:m.id,requestId:'demo-ruling-request-001'};
+ const created=await owner.call('createFormalDocument',payload);
+ assert.equal(created.version,1);assert.equal((await owner.call('createFormalDocument',payload)).id,created.id);
+ await assert.rejects(owner.call('transitionFormalDocument',{id:created.id,version:1,action:'publish',confirm:true}));
+ await owner.call('saveFormalDraft',{...payload,id:created.id,version:1,title:'Revised test ruling'});
+ await assert.rejects(owner.call('saveFormalDraft',{...payload,id:created.id,version:1}));
+ await owner.call('transitionFormalDocument',{id:created.id,version:2,action:'sign',confirm:true});
+ await owner.call('transitionFormalDocument',{id:created.id,version:3,action:'publish',confirm:true});
+ const issued=(await getDoc(doc(owner.db,'caseDocuments',created.id))).data();
+ assert.equal(issued.state,'Issued');assert.equal(issued.title,'Revised test ruling');
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',m.id))).data().motionStatus,'Granted');
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',m.id))).data().rulingId,created.id);
+ assert.equal((await getDocs(query(collection(owner.db,'documentRevisions'),where('documentId','==',created.id)))).size,4);
+ await assert.rejects(owner.call('saveFormalDraft',{...payload,id:created.id,version:4}));
+ await assert.rejects(setDoc(doc(owner.db,'caseDocuments',created.id),{title:'tampered'},{merge:true}));
+ await owner.call('transitionFormalDocument',{id:created.id,version:4,action:'seal',reason:'Demo seal'});
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',created.id))).data().sealed,true);
+ await assert.rejects(getDoc(doc(other.db,'caseDocuments',created.id)));
+ const jt=templateFor('judgment'),j=await owner.call('createFormalDocument',{...make(jt),caseId,templateId:jt.id,requestId:'demo-judgment-request-001'});
+ await owner.call('transitionFormalDocument',{id:j.id,version:1,action:'sign',confirm:true});
+ await owner.call('transitionFormalDocument',{id:j.id,version:2,action:'publish',confirm:true});
+ const amendment=await owner.call('createFormalDocument',{...make(jt,'Amended judgment'),caseId,templateId:jt.id,supersedesId:j.id,requestId:'demo-amendment-request-001'});
+ await owner.call('transitionFormalDocument',{id:amendment.id,version:1,action:'sign',confirm:true});
+ await owner.call('transitionFormalDocument',{id:amendment.id,version:2,action:'publish',confirm:true});
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',j.id))).data().supersededById,amendment.id);
+ const issuedFinal=(await getDoc(doc(owner.db,'caseDocuments',amendment.id))).data();
+ const task=await owner.call('createChambersTask',{requestId:'demo-task-request-001',caseId,documentId:amendment.id,title:'Review judgment',detail:'Private work note.',priority:'Priority',dueDate:'2027-01-05'});
+ assert.ok(task.taskId);await assert.rejects(other.call('resolveChambersTask',{taskId:task.taskId,status:'Completed',version:1,reason:'Unauthorized'}));
+ await assert.rejects(getDoc(doc(other.db,'chambersTasks',task.taskId)));
+ await assert.rejects(setDoc(doc(owner.db,'chambersTasks',task.taskId),{status:'Completed'},{merge:true}));
+ await owner.call('resolveChambersTask',{taskId:task.taskId,status:'Completed',version:1,reason:'Reviewed.'});
+ const obligation=await owner.call('createComplianceItem',{requestId:'demo-obligation-request-001',caseId,orderId:amendment.id,title:'Submit report',terms:'Submit fictional proof of satisfaction',responsible:'partyB',dueDate:'2027-01-15'});
+ await assert.rejects(owner.call('reviewComplianceItem',{itemId:obligation.itemId,version:1,action:'Stayed',reason:'No supporting instrument'}));
+ await owner.call('reviewComplianceItem',{itemId:obligation.itemId,version:1,action:'Satisfied',reason:'Reviewed proof.'});
+ assert.equal((await getDoc(doc(owner.db,'complianceItems',obligation.itemId))).data().status,'Satisfied');
+ await assert.rejects(getDocs(collection(other.db,'complianceItems')));
+ const appeal=await owner.call('fileAppeal',{caseId,decisionId:amendment.id,side:'partyB',issues:'Review the legal conclusion.',standard:'De novo',relief:'Affirm or remand as appropriate.'});
+ assert.ok(appeal.caseId);await assert.rejects(getDocs(collection(other.db,'appealRecordItems')));
+ await owner.call('generateAppellateBrief',{caseId:appeal.caseId});await owner.call('generateAppellateBrief',{caseId:appeal.caseId});
+ await owner.call('submitAppeal',{caseId:appeal.caseId,note:'Submitted on both briefs.'});await owner.call('recordPanelVotes',{caseId:appeal.caseId,votes:['Affirmed','Affirmed','Affirmed']});
+ const issue=async(tid,key,sections={},disposition='')=>{const t=templateFor(tid),draft=await owner.call('createFormalDocument',{...make(t),caseId:appeal.caseId,templateId:tid,requestId:key,sections:{...make(t).sections,...sections},disposition});await owner.call('transitionFormalDocument',{id:draft.id,version:1,action:'sign',confirm:true});await owner.call('transitionFormalDocument',{id:draft.id,version:2,action:'publish',confirm:true});return (await getDoc(doc(owner.db,'caseDocuments',draft.id))).data()};
+ const opinion=await issue('appellate-opinion','demo-opinion-request-001',{},'Affirmed');await owner.call('designatePublication',{caseId:appeal.caseId,publication:'Published',holding:'Fictional holding on the legal issue.'});
+ await issue('appellate-mandate','demo-mandate-request-001',{s1:opinion.documentNumber});assert.equal((await getDoc(doc(owner.db,'cases',appeal.caseId))).data().status,'Closed');
+ assert.ok((await getDocs(query(collection(owner.db,'caseClosures'),where('caseId','==',appeal.caseId)))).size===1);
+ // Administrative resolution/case closure requires an issued concluding instrument.
+ const scheduled=await getDocs(query(collection(owner.db,'dockets'),where('caseId','==',caseId)));
+ for(const d of scheduled.docs)if(d.data().status==='Scheduled')await owner.call('resolveProceeding',{id:d.id,status:'Cancelled',reason:'Demo only; certify closure.'});
+ await assert.rejects(owner.call('updateCaseStatus',{caseId,status:'Closed',reason:'Missing concluding instrument.'}));
+ await owner.call('updateCaseStatus',{caseId,status:'Closed',reason:'Issued amended judgment resolves the matter.',closingDecisionId:amendment.id});
+ assert.equal((await getDoc(doc(owner.db,'cases',caseId))).data().closingDecisionNumber,issuedFinal.documentNumber);
+ assert.equal((await getDocs(query(collection(owner.db,'caseClosures'),where('caseId','==',caseId)))).size,1);
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance and Firestore client-write denial.');
+} finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}

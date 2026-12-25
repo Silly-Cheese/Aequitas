@@ -22,12 +22,35 @@ jobs:
       - run: npm ci --prefix functions
       - run: npm run check
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         with:
           path: dist
+  emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Test disposable Firebase project (no cloud deployment)
+        run: |
+          printf 'OWNER_UID=emulator-owner\n' > functions/.env.local
+          npx --yes firebase-tools@16.0.1 emulators:exec --project demo-aequitas --only auth,firestore,functions "node tests/emulator-paperwork.mjs"
+        env:
+          CI: 'true'
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    needs: [build, emulator]
     runs-on: ubuntu-latest
     concurrency:
       group: pages
