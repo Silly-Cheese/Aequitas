@@ -2,6 +2,8 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineString } from 'firebase-functions/params';
+import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
+import { LEGAL_CODES } from './legalCodes.js';
 import { INITIAL_DAY, COURTS, PEOPLE, SEED_CASES, makeCase, advanceDate, dateOnly, bounded, canTransition } from './domain.js';
 
 initializeApp();
@@ -40,12 +42,12 @@ export const initializeInstitution = signed(async(data,uid)=>{
     // Prevent replacement of a partial or manually installed database.
     const config=await tx.get(configRef);
     if(config.exists)throw new HttpsError('failed-precondition','Existing configuration needs manual review.');
-    tx.create(ownerRef,{uid,schemaVersion:1,createdAt:now()});
-    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,schemaVersion:1,createdAt:now()});
+    tx.create(ownerRef,{uid,schemaVersion:2,createdAt:now()});
+    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,schemaVersion:2,createdAt:now()});
     for(const {id,...court} of COURTS)tx.create(db.doc('courts/'+id),court);
     for(const {id,...person} of PEOPLE)tx.create(db.doc('participants/'+id),person);
-    tx.create(db.doc('legalCodes/foundation'),{title:'Foundational Charter',category:'Fictional jurisdiction',body:'The courts adjudicate disputes impartially. Allegations are not findings; parties are entitled to notice and opportunity to be heard. This introductory game charter is fictional and not real legal authority.'});
-    tx.create(db.doc('documentTemplates/entry'),{title:'Clerk record entry',type:'Record entry',body:'Case caption\nDate\nDescription of filing or action\nRecord notes'});
+    for(const {id,...code} of LEGAL_CODES)tx.create(db.doc('legalCodes/'+id),code);
+    for(const {id,...template} of TEMPLATES)tx.create(db.doc('documentTemplates/'+id),template);
     for(let i=0;i<SEED_CASES.length;i++){
       const seed=SEED_CASES[i], c=makeCase(seed,INITIAL_DAY,i+1), caseId=c.number;
       tx.create(db.doc('cases/'+caseId),{...c,status:seed.status,createdAt:now(),updatedAt:now()});
@@ -53,6 +55,18 @@ export const initializeInstitution = signed(async(data,uid)=>{
       tx.create(db.doc('dockets/'+caseId+'-hearing'),{caseId,title:seed.hearing,date:advanceDate(INITIAL_DAY,seed.offset),time:'09:00',status:'Scheduled',courtId:c.courtId,createdAt:now()});
       notice(tx,INITIAL_DAY,'New filing: '+c.number,seed.filing+' received from '+seed.sender+'.',caseId);
       audit(tx,uid,INITIAL_DAY,'Case opened',c.title,caseId);
+      if(i<2){
+        const t=templateFor(i===0?'motion-suppress':'motion-continue');
+        const sections=i===0?{s1:'A written statement attributed to the accused.',s2:'The defense contests the circumstances in which the statement was obtained. The record does not establish all relevant facts.',s3:'The defense requests review under fictional ACRP § 3.04 and ARE § 4.02.',s4:'Exclude the statement or set a hearing for consideration.'}:{s1:'Initial status conference.',s2:'Counsel asks for additional time to review the delivery and billing records.',s3:'Continue the conference to a later date.'};
+        const draft=validateDraft({title:t.title,sections,authorRole:'partyB'},t,c,true);
+        const id='starter-motion-'+(i+1), number=documentNumber(INITIAL_DAY,i+1);
+        const filing={...draft,id,caseId,documentNumber:number,templateId:t.id,category:t.category,type:t.title,state:'Filed',version:1,revision:1,author:c.partyB,date:INITIAL_DAY,updatedDate:INITIAL_DAY,filedDate:INITIAL_DAY,motionStatus:'Pending',relatedDocumentId:null,supersedesId:null,signature:null,sealed:false};
+        const {id:ignored,...stored}=filing;
+        tx.create(db.doc('caseDocuments/'+id),{...stored,createdAt:now(),updatedAt:now()});
+        saveRevision(tx,filing,'Starter motion filed',INITIAL_DAY,c.partyB);
+        notice(tx,INITIAL_DAY,'Pending motion: '+number,t.title+' in '+c.title,caseId);
+        audit(tx,uid,INITIAL_DAY,'Motion filed',number+' · '+t.title,caseId);
+      }
     }
     audit(tx,uid,INITIAL_DAY,'Institution initialized','Created fictional courts and starter docket.');
     return {initialized:true,created:true};
@@ -80,6 +94,8 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
   if(data.status==='Closed'){
     const q=await tx.get(db.collection('dockets').where('caseId','==',caseId));
     if(q.docs.some(d=>d.data().status==='Scheduled'))throw new HttpsError('failed-precondition','Complete or cancel scheduled proceedings before closing this case.');
+    const records=await tx.get(db.collection('caseDocuments').where('caseId','==',caseId));
+    if(records.docs.some(d=>isPendingMotion(d.data())))throw new HttpsError('failed-precondition','Resolve or withdraw pending motions before closing this case.');
   }
   tx.update(ref,{status:data.status,updatedDate:cfg.simulationDate,updatedAt:now()});
   tx.create(db.collection('caseDocuments').doc(),{caseId,title:'Status change: '+data.status,type:'Clerk record',body:reason,author:cfg.judgeName,date:cfg.simulationDate,createdAt:now()});
@@ -90,7 +106,7 @@ export const addRecord = signed(async(data,uid)=>db.runTransaction(async tx=>{
   const caseId=identifier(data.caseId), ref=db.doc('cases/'+caseId);
   const [owner,config,record]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref)]);
   assertOwner(owner,uid);const cfg=required(config),c=required(record);
-  if(c.status==='Closed')throw new HttpsError('failed-precondition','Closed cases are read-only in Generation 1.');
+  if(c.status==='Closed')throw new HttpsError('failed-precondition','Closed cases do not accept ordinary record entries; use an eligible post-judgment document.');
   const title=input(()=>bounded(data.title,'Record title',180)), body=input(()=>bounded(data.body,'Record text',30000));
   if(!['Clerk record','Chambers note','Correspondence','Filing record'].includes(data.type))throw new HttpsError('invalid-argument','Choose a valid record type.');
   tx.create(db.collection('caseDocuments').doc(),{caseId,title,type:data.type,body,author:cfg.judgeName,date:cfg.simulationDate,createdAt:now()});
@@ -141,4 +157,117 @@ export const updateProfile = signed(async(data,uid)=>db.runTransaction(async tx=
   const judgeName=input(()=>bounded(data.judgeName,'Judge name',100));
   tx.update(configRef,{judgeName});audit(tx,uid,cfg.simulationDate,'Profile updated','Judicial display name updated.');
   return {ok:true};
+}));
+
+// Generation 2. The browser reads records but never writes them directly.
+// Every lifecycle transition and associated motion/supersession change is atomic.
+function saveRevision(tx,d,action,day,actor,reason=''){
+  tx.create(db.doc('documentRevisions/'+d.id+'-v'+d.version),{...revisionSnapshot(d,action,day,actor,reason),createdAt:now()});
+}
+function saveRecord(tx,ref,d,action,day,actor,reason=''){
+  const {id,...fields}=d;
+  tx.update(ref,{...fields,updatedAt:now()});
+  saveRevision(tx,d,action,day,actor,reason);
+}
+function versionGuard(d,version){
+  if(!versionMatches(d,version))throw new HttpsError('aborted','This record changed. Reload the current version before editing.');
+}
+function optionalId(value){return value===undefined||value===null||value===''?null:identifier(value);}
+async function readRelated(tx,id){if(!id)return null; const s=await tx.get(db.doc('caseDocuments/'+id));return required(s,'Related document not found.');}
+function getTemplate(id){const t=templateFor(id);if(!t)throw new HttpsError('invalid-argument','Choose a recognized document template.');return t;}
+function checkAmendment(previous,caseId,t,role){
+  if(!previous||!canAmend(previous)||previous.caseId!==caseId||previous.templateId!==t.id||previous.authorRole!==role)throw new HttpsError('failed-precondition','The source document cannot be amended with this instrument.');
+}
+export const createFormalDocument=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const caseId=identifier(data.caseId), requestId=identifier(data.requestId);
+  if(!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId))throw new HttpsError('invalid-argument','Invalid draft request.');
+  const id='formal-'+requestId, ref=db.doc('caseDocuments/'+id), caseRef=db.doc('cases/'+caseId), t=getTemplate(data.templateId);
+  const [owner,config,cs,existing]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(caseRef),tx.get(ref)]);
+  assertOwner(owner,uid);const cfg=required(config),c=required(cs);
+  if(existing.exists){
+    if(existing.data().caseId!==caseId||existing.data().templateId!==t.id)throw new HttpsError('already-exists','Draft request ID is already used.');
+    return {id,version:existing.data().version};
+  }
+  const v=input(()=>validateDraft(data,t,c)), relatedDocumentId=optionalId(data.relatedDocumentId), supersedesId=optionalId(data.supersedesId);
+  const [related,previous]=await Promise.all([readRelated(tx,relatedDocumentId),readRelated(tx,supersedesId)]);
+  input(()=>verifyRelation(t,caseId,related,relatedDocumentId));
+  if(supersedesId)checkAmendment(previous,caseId,t,v.authorRole);
+  const seq=cfg.nextDocumentSequence??1, number=input(()=>documentNumber(cfg.simulationDate,seq));
+  const d={...v,id,caseId,documentNumber:number,templateId:t.id,category:t.category,type:t.title,state:'Draft',version:1,revision:1,author:authorFor(v.authorRole,c,cfg),date:cfg.simulationDate,updatedDate:cfg.simulationDate,relatedDocumentId,supersedesId,signature:null,sealed:!!previous?.sealed,motionStatus:null};
+  const {id:ignored,...stored}=d;
+  tx.create(ref,{...stored,createdAt:now(),updatedAt:now()});
+  tx.update(configRef,{nextDocumentSequence:seq+1});
+  saveRevision(tx,d,'Draft created',cfg.simulationDate,cfg.judgeName);
+  audit(tx,uid,cfg.simulationDate,'Draft created',number+' · '+d.title,caseId);
+  return {id,version:1};
+}));
+export const saveFormalDraft=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const id=identifier(data.id),ref=db.doc('caseDocuments/'+id);
+  const [owner,config,ds]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref)]);
+  assertOwner(owner,uid);const cfg=required(config),d={...required(ds),id};
+  versionGuard(d,data.version);input(()=>authorizeDocumentAction(d,'save'));
+  const caseRef=db.doc('cases/'+identifier(d.caseId)),t=getTemplate(d.templateId),relatedDocumentId=optionalId(data.relatedDocumentId);
+  const [cs,related,previous]=await Promise.all([tx.get(caseRef),readRelated(tx,relatedDocumentId),readRelated(tx,d.supersedesId)]);
+  const c=required(cs),v=input(()=>validateDraft(data,t,c));
+  input(()=>verifyRelation(t,d.caseId,related,relatedDocumentId));
+  if(d.supersedesId)checkAmendment(previous,d.caseId,t,v.authorRole);
+  const updated={...d,...v,author:authorFor(v.authorRole,c,cfg),relatedDocumentId,version:d.version+1,revision:d.revision+1,updatedDate:cfg.simulationDate,signature:null};
+  saveRecord(tx,ref,updated,'Draft revised',cfg.simulationDate,cfg.judgeName);
+  audit(tx,uid,cfg.simulationDate,'Draft revised',d.documentNumber+' · Revision '+updated.revision,d.caseId);
+  return {id,version:updated.version};
+}));
+export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const id=identifier(data.id),ref=db.doc('caseDocuments/'+id);
+  const [owner,config,ds]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref)]);
+  assertOwner(owner,uid);const cfg=required(config),d={...required(ds),id};
+  versionGuard(d,data.version);
+  const action=data.action;
+  input(()=>authorizeDocumentAction(d,action));
+  const caseRef=db.doc('cases/'+identifier(d.caseId)),t=getTemplate(d.templateId);
+  const [cs,related,previous]=await Promise.all([tx.get(caseRef),readRelated(tx,d.relatedDocumentId),readRelated(tx,d.supersedesId)]);
+  const c=required(cs), day=cfg.simulationDate;
+  const reason=['return','discard','withdraw','seal','unseal'].includes(action)?input(()=>bounded(data.reason,'Reason',3000)):'';
+  if(['sign','publish'].includes(action)){
+    if(data.confirm!==true)throw new HttpsError('invalid-argument','Confirm the saved document before proceeding.');
+    input(()=>validateDraft(d,t,c,true));
+    input(()=>verifyRelation(t,d.caseId,related,d.relatedDocumentId,true));
+    if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
+  }
+  const next={...d,version:d.version+1,updatedDate:day};
+  let label='';
+  switch(action){
+    case 'sign':
+      if(!isJudicial(t))throw new HttpsError('failed-precondition','Only a judicial instrument is signed by the judge.');
+      next.state='Signed';next.signature={name:cfg.judgeName,date:day,revision:d.revision};next.author=cfg.judgeName;label='Judicial instrument signed';break;
+    case 'return':
+      next.state='Draft';next.signature=null;label='Returned to draft';break;
+    case 'discard':
+      next.state='Discarded';label='Draft discarded';break;
+    case 'publish':
+      next.state=nextDocumentState(t);next.filedDate=day;
+      if(t.category==='Motion')next.motionStatus='Pending';
+      label=next.state==='Issued'?'Judicial instrument issued':next.state==='Recorded'?'Chambers memorandum recorded':'Document filed';
+      if(t.relation==='ruling'){
+        // The pending check above plus transaction read protects against simultaneous rulings.
+        const motion={...related,id:d.relatedDocumentId,motionStatus:d.disposition,rulingId:id,version:related.version+1,updatedDate:day};
+        saveRecord(tx,db.doc('caseDocuments/'+motion.id),motion,'Motion decided',day,cfg.judgeName,d.disposition);
+        audit(tx,uid,day,'Motion decided',motion.documentNumber+' · '+d.disposition,d.caseId);
+      }
+      if(d.supersedesId){
+        const old={...previous,id:d.supersedesId,supersededById:id,version:previous.version+1,updatedDate:day};
+        saveRecord(tx,db.doc('caseDocuments/'+old.id),old,'Superseded by amendment',day,cfg.judgeName,next.documentNumber);
+        audit(tx,uid,day,'Document superseded',old.documentNumber+' → '+next.documentNumber,d.caseId);
+      }
+      if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);
+      tx.update(caseRef,{updatedDate:day,updatedAt:now()});
+      break;
+    case 'withdraw':
+      next.state='Withdrawn';next.motionStatus='Withdrawn';label='Motion withdrawn';break;
+    case 'seal':case 'unseal':
+      next.sealed=action==='seal';next.sealReason=reason;label=next.sealed?'Record sealed':'Record unsealed';break;
+    default:throw new HttpsError('invalid-argument','Unknown document action.');
+  }
+  saveRecord(tx,ref,next,label,day,cfg.judgeName,reason);
+  audit(tx,uid,day,label,next.documentNumber+' · '+next.title+(reason?' · '+reason:''),d.caseId);
+  return {id,version:next.version,state:next.state};
 }));
