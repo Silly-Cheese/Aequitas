@@ -1,5 +1,7 @@
-# Aequitas — Generation 4
+# Aequitas — 1.0 (Generation 5)
 A private, single-player judicial administration simulator. All cases, people and laws are fictional. This is not a real court system or legal advice.
+
+**Final release:** see [RELEASE.md](RELEASE.md) for the complete one-time setup and deployment checklist.
 
 ## What works now
 - Owner-only Firebase Email/Password sign-in; no self-registration UI and no role management.
@@ -45,11 +47,22 @@ A private, single-player judicial administration simulator. All cases, people an
 - Judicial office records role-play appointment commissions, service metrics, recusal findings and replacement assignments. A replacement judge signs new instruments; earlier signed but unissued instruments require re-signing after reassignment. Reassignment during appellate briefing/deliberation uses an eligible alternate and clears votes. Appointments do not alter owner access or simulate a real appointment authority.
 - 48 formal templates, expanded fictional appellate procedure and ethics rules, and five new owner-readable, server-written collections. No Firebase Storage, real legal materials, or additional user accounts. No deployment or production initialization.
 
-Generation 5 will complete the institutional refinements, integration and final release readiness.
+## Generation 5 — release and judicial operations
 
-## Deployment policy — defer until Generation 5
+- Prioritized Judicial Worklist connects pending motions, scheduled/active hearings, deadlines, unsigned instruments, proposals, appellate actions, cases under advisement, private tasks and compliance obligations. Worklist actions open the actual case or record. Organize case files using overview, documents, litigation, appeals, compliance, tasks, history and record packet tabs.
+- Private chambers tasks have optional linked case/document, priority, due date, notes, resolution, version checking and an audit trail. They are not filed records. Legacy chambers notes are excluded from newly certified appellate snapshots and case packets.
+- Case closure requires a current issued final judgment, concluding order, sentencing order, civil verdict, or eligible acquittal. A remanded matter requires a new concluding instrument that cites the mandate. Pending proceedings, motions or proposals block closure. The server records the exact concluding instrument version and a closure certificate without erasing prior documents. Appellate mandates record a distinct closure certificate; a later mandate reopening the originating case retains its earlier closure history.
+- Compliance register tracks obligations under a current issued judgment/order even after case closure. Record parties, due dates, reports, findings, stay, resumption, satisfaction and waiver. Stay/lift/waiver require a matching supporting issued instrument; the register does not itself impose sanctions or create relief. Reviews preserve versions and append-only clerk and audit entries.
+- Record packet prints a current case index, proceeding and exhibit registers, closure certificates, optional full filed instruments and transcripts. Sealed records are excluded by default; draft and internal chambers notes are always excluded. Print / Save as PDF is a local browser action, not a Storage upload and not an appellate certification.
+- Institutional reporting shows objective filed counts, closure certificates, issued instruments, current caseload, appellate registrations, compliance obligations and audit entries by period. No judgment-outcome scoring. The catalog contains 54 structured templates (including linked-only appellate instruments).
+- The production bundle is split into Firebase/React/app chunks. Development emulator mode explicitly uses demo-aequitas. Final CI validates the production build and runs the isolated full-stack emulator suite with JDK 25, never against the live Firebase project.
+- One-time UID bootstrap, manual-only GitHub Pages publication and exact PowerShell deployment commands are documented in RELEASE.md. No Storage or additional users. The release PR is cumulative, so merge only final Generation 5 into main.
 
-**Do not deploy Firebase, enable live hosting, or initialize the production institution until all generations are complete.** The current workflow validates pull requests and pushes, but only publishes GitHub Pages when manually dispatched from main. Keep the incremental branches stacked until the final release; Generation 1's original workflow is not the final release workflow. The steps below are retained for the final one-time deployment.
+
+
+## Deployment policy — final release
+
+**All five source-code generations are complete. Production deployment remains a separate action for the owner after the final release PR is merged and CI verified.** The current workflow validates pull requests and pushes, but only publishes GitHub Pages when manually dispatched from main. Merge the cumulative Generation 5 release PR directly into main; Generation 1's original workflow is not the final release workflow. The steps below are retained for the final one-time deployment.
 
 ## First deployment (one time)
 
@@ -69,9 +82,9 @@ cd Aequitas
 npm ci
 npm ci --prefix functions
 npm run check
-npx -y firebase-tools@latest login
-npx -y firebase-tools@latest use aequitas-ae21e
-npx -y firebase-tools@latest deploy --only firestore:rules,firestore:indexes,functions
+npx -y firebase-tools@16.0.1 login
+npx -y firebase-tools@16.0.1 use aequitas-ae21e
+npx -y firebase-tools@16.0.1 deploy --only firestore:rules,firestore:indexes,functions
 ```
 
 When the Firebase CLI requests `OWNER_UID`, paste the UID from Authentication. This is an identity identifier, not a password. Alternatively set it in `functions/.env.aequitas-ae21e` based on `functions/.env.example` (the file is ignored by Git). Do not use a public bootstrap secret or let the first arbitrary visitor claim ownership. Do not change OWNER_UID after initialization without an explicit ownership migration.
@@ -95,7 +108,7 @@ The Vite base is `/Aequitas/`, matching GitHub Pages. The local app runs at `htt
 ### Emulator setup (recommended for testing)
 Create `functions/.env.local` with `OWNER_UID=emulator-owner` and run:
 ```powershell
-npx -y firebase-tools@latest emulators:start --only auth,firestore,functions
+npx -y firebase-tools@16.0.1 emulators:start --project demo-aequitas --only auth,firestore,functions
 ```
 Create an Auth emulator email/password user with the same UID as OWNER_UID (or set the env value to the generated UID and restart the emulator). In a second terminal, set `$env:VITE_USE_EMULATORS="true"` and run `npm run dev`. Emulator connectors are development-only; production builds cannot enable them.
 
@@ -104,7 +117,7 @@ Create an Auth emulator email/password user with the same UID as OWNER_UID (or s
 The test below is strictly isolated to `demo-aequitas` and rejects missing emulator settings. Never run it against production. It creates a disposable owner and outsider, initializes only the demo database, checks unauthorized access and client write denial, files and issues a linked ruling, tests revisions/sealing, and amends a judgment. Use a clean demo emulator, install Java and Firebase CLI dependencies, and create (or temporarily edit) the ignored `functions/.env.local` with `OWNER_UID=emulator-owner`:
 
 ```powershell
-npx -y firebase-tools@latest emulators:exec --project demo-aequitas --only auth,firestore,functions "node tests/emulator-paperwork.mjs"
+npx -y firebase-tools@16.0.1 emulators:exec --project demo-aequitas --only auth,firestore,functions "node tests/emulator-paperwork.mjs"
 ```
 
 Delete the temporary emulator env file after testing. This does not deploy or bootstrap the live Firebase project.
@@ -113,14 +126,18 @@ Delete the temporary emulator env file after testing. This does not deploy or bo
 
 `npm run check` runs the Generation 1–3 domain regression tests, an in-memory transactional service suite, TypeScript/Vite and Functions checks. The transaction adapter exercises generated case intake, idempotent requests, queue progression, recurring intake, paused automation, deadlines, post-ruling reports, evidence and witness proceedings, jury replacement/return and concluded minutes. It rejects duplicate document creates and reads after writes, but it is **not** a substitute for the real Firebase emulator or security-rule testing.
 
-The standard Firestore composite index in `firestore.indexes.json` supports the due-event query by status and date. The current environment has Java 21; Firebase CLI 16's emulator requires Java 25, so local Firebase emulator verification remains deferred. Nothing is deployed or initialized in production until the final generation.
+The standard Firestore composite index in `firestore.indexes.json` supports the due-event query by status and date. The development environment has Java 21; Firebase CLI 16 requires Java 25. The attempted isolated emulator launch fails before any emulator starts. Release CI is configured to use Java 25, but local emulator results remain unverified. No production system has been deployed or initialized.
 
 ### Generation 4 tests
 
 The in-memory appellate integration suite verifies record freezing and draft exclusion, duplicate registration, outsider rejection, scheduled briefs, submission, panel voting, opinion prerequisites, separate dissent, publication, mandate transmission, remand and further review, recusal, precedent treatment, and oversized-record rejection. The new stage/dueDate index supports the bounded due-brief query. Firebase emulator and live deployment are still deferred.
 
+### Generation 5 verification
+
+`npm run check` runs all domain and transaction-adapter regression suites, the TypeScript/Vite production build, and Functions syntax checks. The extended demo integration suite exercises full bootstrap, unauthorized reads and writes, formal ruling, amendment, appeal publication/mandate, compliance, private tasks and case closure. The strict isolated demo project and emulator host checks prevent a fallback to the live project. CI installs JDK 25 and executes this suite before a manual Pages deployment. The in-memory tests do not validate deployed rules.
+
 ### Data model
-`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates, documentRevisions, auditLogs, simulationEvents, caseDeadlines, caseOffers, evidence, witnesses, hearings, hearingTranscript, appeals, appealRecordItems, precedents, judicialAppointments and judicialAssignments. Simulation request receipts are server-only. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Formal records carry a document number, exact template ID, bounded structured sections, state, revision/version, author, case link and optional motion/amendment links. Each mutation preserves an immutable version snapshot in documentRevisions. The server checks version, owner, same-case links, valid jurisdiction and signature before issuance. Each simulation event is transactionally processed once. Hearing IDs equal docket IDs; each transcript entry is numbered per hearing and is append-only. Case material and offer review actions are same-case validated. The courtroom state machine prevents bypassing required steps or altering concluded sessions. Text records are individually bounded; file uploads are deliberately unsupported.
+`system/owner` is server-created and never writable from clients. It determines Firestore private read access. `system/config` stores schema version, judge display name, simulated date and case numbering. The other top-level collections store cases, caseDocuments, dockets, participants, courts, notifications, legalCodes, documentTemplates, documentRevisions, auditLogs, simulationEvents, caseDeadlines, caseOffers, evidence, witnesses, hearings, hearingTranscript, appeals, appealRecordItems, precedents, judicialAppointments, judicialAssignments, chambersTasks, complianceItems, complianceReviews and caseClosures. Simulation request receipts are server-only. Case IDs are globally unique numbered records; associated documents reference the case ID. The server controls all writes, validates identity, types and limits, and creates audit entries in the same transactions as mutations. Formal records carry a document number, exact template ID, bounded structured sections, state, revision/version, author, case link and optional motion/amendment links. Each mutation preserves an immutable version snapshot in documentRevisions. The server checks version, owner, same-case links, valid jurisdiction and signature before issuance. Each simulation event is transactionally processed once. Hearing IDs equal docket IDs; each transcript entry is numbered per hearing and is append-only. Case material and offer review actions are same-case validated. The courtroom state machine prevents bypassing required steps or altering concluded sessions. Text records are individually bounded; file uploads are deliberately unsupported.
 
 ### Security review
 Prototype deny-by-default Firestore rules only allow the owner to read the specified top-level collections. All client writes (including owner writes) to ownership, case status, counters, and any other records are denied; therefore client-side field omission, invalid transition, timestamp, update/creation, privilege escalation, counter replay, and subcollection attacks do not bypass the server APIs. Unauthorized users, including other authenticated users, cannot read the system or call authorized Functions. The Admin SDK bypasses rules intentionally, so each callable validates the configured owner and, for initialized operations, the recorded owner. The owner must review these rules and test emulator access before production use.

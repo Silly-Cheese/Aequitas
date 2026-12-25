@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
+import {createAdministrationService,eligibleClosingInstrument} from './administrationService.js';
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
@@ -34,12 +35,15 @@ function identifier(value){return input(()=>{if(typeof value!=='string'||! /^[A-
 function signed(fn){return onCall(options,async request=>{const uid=authorized(request);return fn(request.data??{},uid);})}
 const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
+const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
+export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
 export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
   const o=await ownerRef.get();
   if(o.exists && o.data().uid!==uid)throw new HttpsError('permission-denied','The existing institution belongs to another UID. Do not reassign it without a migration.');
+  if(o.exists&&!(await configRef.get()).exists)throw new HttpsError('failed-precondition','Institution configuration is missing. Do not recreate ownership; restore the configuration.');
   return {initialized:o.exists};
 });
 export const initializeInstitution = signed(async(data,uid)=>{
@@ -50,8 +54,8 @@ export const initializeInstitution = signed(async(data,uid)=>{
     // Prevent replacement of a partial or manually installed database.
     const config=await tx.get(configRef);
     if(config.exists)throw new HttpsError('failed-precondition','Existing configuration needs manual review.');
-    tx.create(ownerRef,{uid,schemaVersion:4,createdAt:now()});
-    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,nextPrecedentSequence:1,judicialTitle:'District Judge',judicialCourtId:'district',automationEnabled:true,autoIntake:true,intakeInterval:3,schemaVersion:4,createdAt:now()});
+    tx.create(ownerRef,{uid,schemaVersion:5,createdAt:now()});
+    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,nextPrecedentSequence:1,judicialTitle:'District Judge',judicialCourtId:'district',automationEnabled:true,autoIntake:true,intakeInterval:3,schemaVersion:5,createdAt:now()});
     for(const {id,...court} of COURTS)tx.create(db.doc('courts/'+id),court);
     for(const {id,...person} of PEOPLE)tx.create(db.doc('participants/'+id),{...person,...(COUNSEL_PROFILES[id]?{strategy:COUNSEL_PROFILES[id].strategy}:{})});
     for(const {id,...code} of LEGAL_CODES)tx.create(db.doc('legalCodes/'+id),code);
@@ -103,18 +107,30 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
   if(!canTransition(c.status,data.status))throw new HttpsError('failed-precondition','That case status change is not available.');
   const reason=input(()=>bounded(data.reason,'Reason for change',3000));
   // Close only after all outstanding docket items have been resolved.
+  let closure=null;
   if(data.status==='Closed'){
     if(c.appealId&&!c.remandFromId)throw new HttpsError('failed-precondition','Registered appeals close through issuance of a mandate.');
     const q=await tx.get(db.collection('dockets').where('caseId','==',caseId));
     if(q.docs.some(d=>d.data().status==='Scheduled'))throw new HttpsError('failed-precondition','Complete or cancel scheduled proceedings before closing this case.');
     const records=await tx.get(db.collection('caseDocuments').where('caseId','==',caseId));
     if(records.docs.some(d=>isPendingMotion(d.data())))throw new HttpsError('failed-precondition','Resolve or withdraw pending motions before closing this case.');
+    const selected=identifier(data.closingDecisionId),instrument=records.docs.find(d=>d.id===selected);
+    if(!instrument||!eligibleClosingInstrument(instrument.data(),c,caseId))throw new HttpsError('failed-precondition','Select an issued current concluding instrument. A guilty verdict alone is not a final sentencing order.');
+    const closing=instrument.data();
+    if(c.remandMandateId){
+      const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));
+      if((closing.filedDate||closing.date)<(mandate.filedDate||mandate.date)||!closing.body.includes(mandate.documentNumber))throw new HttpsError('failed-precondition','Closure after remand requires a new concluding instrument expressly identifying the controlling mandate.');
+    }
+    closure={caseId,decisionId:selected,decisionNumber:closing.documentNumber,decisionVersion:closing.version,reason,date:cfg.simulationDate,judgeName:c.assignedJudgeName||cfg.judgeName};
     const [deadlines,offers]=await Promise.all([tx.get(db.collection('caseDeadlines').where('caseId','==',caseId)),tx.get(db.collection('caseOffers').where('caseId','==',caseId))]);
     if(offers.docs.some(d=>d.data().status==='Pending'))throw new HttpsError('failed-precondition','Review outstanding proposed dispositions before closing the case.');
-    for(const d of deadlines.docs)if(['Open','Overdue'].includes(d.data().status))tx.update(d.ref,{status:'Cancelled',reason:'Case closed.',resolvedDate:cfg.simulationDate});
+    for(const d of deadlines.docs)if(['Open','Overdue'].includes(d.data().status))tx.update(d.ref,{status:'Cancelled',reason:'Case closed. Outstanding operative obligations may be tracked separately in Compliance.',resolvedDate:cfg.simulationDate});
+    tx.create(db.collection('caseClosures').doc(),{...closure,createdAt:now()});
+    tx.create(db.collection('caseDocuments').doc(),{caseId,title:'Certificate of case closure',type:'Clerk record',body:'Concluding instrument: '+closure.decisionNumber+' · version '+closure.decisionVersion+'\n'+reason+'\nFinal closure does not automatically satisfy or waive any separately tracked compliance obligations.',author:'Office of the Clerk',date:cfg.simulationDate,createdAt:now()});
+    notice(tx,cfg.simulationDate,'Case closed: '+caseId,closure.decisionNumber+' · Certificate of closure entered.',caseId);
   }
-  tx.update(ref,{status:data.status,updatedDate:cfg.simulationDate,updatedAt:now()});
-  tx.create(db.collection('caseDocuments').doc(),{caseId,title:'Status change: '+data.status,type:'Clerk record',body:reason,author:cfg.judgeName,date:cfg.simulationDate,createdAt:now()});
+  tx.update(ref,{status:data.status,updatedDate:cfg.simulationDate,updatedAt:now(),...(closure?{closedDate:closure.date,closingDecisionId:closure.decisionId,closingDecisionNumber:closure.decisionNumber}:{})});
+  tx.create(db.collection('caseDocuments').doc(),{caseId,title:'Status change: '+data.status,type:'Clerk record',body:reason,author:c.assignedJudgeName||cfg.judgeName,date:cfg.simulationDate,createdAt:now()});
   audit(tx,uid,cfg.simulationDate,'Case status changed',c.status+' → '+data.status,caseId);
   return {ok:true};
 }));
@@ -255,7 +271,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   }
   if(action==='publish'&&isJudicial(t)&&d.signature?.name!==(c.assignedJudgeName||cfg.judgeName))throw new HttpsError('failed-precondition','Judicial assignment has changed. Return to draft and sign under the current assignment.');
   if(action==='seal'&&d.templateId==='appellate-opinion'){const a=await tx.get(db.doc('appeals/'+c.number));if(a.exists&&a.data().publication==='Published')throw new HttpsError('failed-precondition','Published precedent cannot be sealed through this action.');}
-  if(['sign','publish'].includes(action)&&['postjudgment-stay','postjudgment-enforcement','postjudgment-correction','remand-order'].includes(t.id)){
+  if(['sign','publish'].includes(action)&&['postjudgment-stay','postjudgment-enforcement','postjudgment-correction','postjudgment-review','remand-order'].includes(t.id)){
     if(t.id==='remand-order'){
       if(!c.remandMandateId)throw new HttpsError('failed-precondition','A received appellate mandate is required.');
       const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));

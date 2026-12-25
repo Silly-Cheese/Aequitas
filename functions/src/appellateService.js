@@ -15,7 +15,7 @@ export function panelFor(court,excluded=[]){const result=(APPELLATE_JUDGES[court
 export function majority(votes,panel){const selected=panel.map(j=>votes[j]);return OUTCOMES.find(o=>selected.filter(x=>x===o).length>=2)||null;}
 export function recordItem(collection,s){
  const d=s.data();
- if(collection==='caseDocuments'&&(d.category==='Chambers note'||d.state&&!['Filed','Issued','Withdrawn'].includes(d.state)))return null;
+ if(collection==='caseDocuments'&&(d.category==='Chambers note'||d.type==='Chambers note'||d.state&&!['Filed','Issued','Withdrawn'].includes(d.state)))return null;
  if(collection==='witnesses')return null; // Unsworn witness preparation is not the evidentiary transcript.
  const content=collection==='caseDocuments'?d.body:collection==='hearingTranscript'?d.text:collection==='evidence'?[d.description,d.source,d.ruling].filter(Boolean).join('\n'):collection==='dockets'?[d.kind,d.status,d.outcome].filter(Boolean).join('\n'):collection==='hearings'?[d.kind,d.state,d.outcome].filter(Boolean).join('\n'):'';
  return {sourceId:s.id,collection,title:d.title|| (collection==='hearingTranscript'?('Transcript '+d.sequence+' · '+d.speaker):s.id),body:content||'',date:d.filedDate||d.date||d.updatedDate||'',documentNumber:d.documentNumber||null,version:d.version||null,author:d.author||d.speaker||null,state:d.state||d.status||null,sequence:d.sequence||null,hearingId:d.hearingId||null,sealed:!!d.sealed,disposition:d.disposition||null};
@@ -150,12 +150,14 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   }
   const further=['Reversed','Remanded','Affirmed in part','Modified'].includes(op.disposition);
   tx.update(ref('appeals',id),{stage:'Mandate issued',mandateId:d.id,mandateDate:day,mandateNumber:d.documentNumber});
-  tx.update(ref('cases',id),{status:'Closed',updatedDate:day});
+  tx.update(ref('cases',id),{status:'Closed',updatedDate:day,closedDate:day,closingDecisionId:d.id,closingDecisionNumber:d.documentNumber});
+  tx.create(db.collection('caseClosures').doc(),{caseId:id,decisionId:d.id,decisionNumber:d.documentNumber,decisionVersion:d.version,reason:'Appellate mandate issued: '+op.disposition,date:day,judgeName:c.assignedJudgeName||cfg.judgeName,createdAt:now()});
+  clerk(tx,id,day,'Certificate of appellate case closure','Mandate '+d.documentNumber+' · '+op.disposition+' · Transmitted to '+a.sourceCaseId+'.');
   for(const x of deadlines.docs)if(['Open','Overdue'].includes(x.data().status))tx.update(x.ref,{status:'Cancelled',reason:'Mandate issued.',resolvedDate:day});
   const body=id+' · '+op.documentNumber+' · '+op.disposition+'\n'+d.body+'\nOriginal instruments are retained. '+(further?'Further proceedings required; review the instructions before issuing any new judgment.':'No automatic change to originating disposition.');
   clerk(tx,a.sourceCaseId,day,'Mandate received: '+op.disposition,body);
   if(further){
-   tx.update(ref('cases',a.sourceCaseId),{status:'Under advisement',updatedDate:day,remandFromId:id,remandMandateId:d.id});
+   tx.update(ref('cases',a.sourceCaseId),{status:'Under advisement',updatedDate:day,closedDate:null,closingDecisionId:null,closingDecisionNumber:null,remandFromId:id,remandMandateId:d.id});
    // A higher-court remand is a new review cycle, not a deletion of the original appeal history.
    if(underlying)tx.update(ref('appeals',source.number),{higherReview:{caseId:id,mandateId:d.id,outcome:op.disposition,date:day}});
   }

@@ -20,7 +20,7 @@ service cloud.firestore {
     match /{collection}/{id} {
       allow read: if isOwner() && collection in [
         'cases', 'caseDocuments', 'dockets', 'participants', 'courts',
-        'notifications', 'auditLogs', 'legalCodes', 'documentTemplates', 'documentRevisions', 'evidence', 'witnesses', 'hearings', 'hearingTranscript', 'caseDeadlines', 'caseOffers', 'simulationEvents', 'appeals', 'appealRecordItems', 'precedents', 'judicialAppointments', 'judicialAssignments'
+        'notifications', 'auditLogs', 'legalCodes', 'documentTemplates', 'documentRevisions', 'evidence', 'witnesses', 'hearings', 'hearingTranscript', 'caseDeadlines', 'caseOffers', 'simulationEvents', 'appeals', 'appealRecordItems', 'precedents', 'judicialAppointments', 'judicialAssignments', 'chambersTasks', 'complianceItems', 'complianceReviews', 'caseClosures'
       ];
       allow write: if false;
     }

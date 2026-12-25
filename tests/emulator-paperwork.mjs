@@ -64,5 +64,31 @@ try{
  await owner.call('transitionFormalDocument',{id:amendment.id,version:1,action:'sign',confirm:true});
  await owner.call('transitionFormalDocument',{id:amendment.id,version:2,action:'publish',confirm:true});
  assert.equal((await getDoc(doc(owner.db,'caseDocuments',j.id))).data().supersededById,amendment.id);
- console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment and Firestore client-write denial.');
+ const issuedFinal=(await getDoc(doc(owner.db,'caseDocuments',amendment.id))).data();
+ const task=await owner.call('createChambersTask',{requestId:'demo-task-request-001',caseId,documentId:amendment.id,title:'Review judgment',detail:'Private work note.',priority:'Priority',dueDate:'2027-01-05'});
+ assert.ok(task.taskId);await assert.rejects(other.call('resolveChambersTask',{taskId:task.taskId,status:'Completed',version:1,reason:'Unauthorized'}));
+ await assert.rejects(getDoc(doc(other.db,'chambersTasks',task.taskId)));
+ await assert.rejects(setDoc(doc(owner.db,'chambersTasks',task.taskId),{status:'Completed'},{merge:true}));
+ await owner.call('resolveChambersTask',{taskId:task.taskId,status:'Completed',version:1,reason:'Reviewed.'});
+ const obligation=await owner.call('createComplianceItem',{requestId:'demo-obligation-request-001',caseId,orderId:amendment.id,title:'Submit report',terms:'Submit fictional proof of satisfaction',responsible:'partyB',dueDate:'2027-01-15'});
+ await assert.rejects(owner.call('reviewComplianceItem',{itemId:obligation.itemId,version:1,action:'Stayed',reason:'No supporting instrument'}));
+ await owner.call('reviewComplianceItem',{itemId:obligation.itemId,version:1,action:'Satisfied',reason:'Reviewed proof.'});
+ assert.equal((await getDoc(doc(owner.db,'complianceItems',obligation.itemId))).data().status,'Satisfied');
+ await assert.rejects(getDocs(collection(other.db,'complianceItems')));
+ const appeal=await owner.call('fileAppeal',{caseId,decisionId:amendment.id,side:'partyB',issues:'Review the legal conclusion.',standard:'De novo',relief:'Affirm or remand as appropriate.'});
+ assert.ok(appeal.caseId);await assert.rejects(getDocs(collection(other.db,'appealRecordItems')));
+ await owner.call('generateAppellateBrief',{caseId:appeal.caseId});await owner.call('generateAppellateBrief',{caseId:appeal.caseId});
+ await owner.call('submitAppeal',{caseId:appeal.caseId,note:'Submitted on both briefs.'});await owner.call('recordPanelVotes',{caseId:appeal.caseId,votes:['Affirmed','Affirmed','Affirmed']});
+ const issue=async(tid,key,sections={},disposition='')=>{const t=templateFor(tid),draft=await owner.call('createFormalDocument',{...make(t),caseId:appeal.caseId,templateId:tid,requestId:key,sections:{...make(t).sections,...sections},disposition});await owner.call('transitionFormalDocument',{id:draft.id,version:1,action:'sign',confirm:true});await owner.call('transitionFormalDocument',{id:draft.id,version:2,action:'publish',confirm:true});return (await getDoc(doc(owner.db,'caseDocuments',draft.id))).data()};
+ const opinion=await issue('appellate-opinion','demo-opinion-request-001',{},'Affirmed');await owner.call('designatePublication',{caseId:appeal.caseId,publication:'Published',holding:'Fictional holding on the legal issue.'});
+ await issue('appellate-mandate','demo-mandate-request-001',{s1:opinion.documentNumber});assert.equal((await getDoc(doc(owner.db,'cases',appeal.caseId))).data().status,'Closed');
+ assert.ok((await getDocs(query(collection(owner.db,'caseClosures'),where('caseId','==',appeal.caseId)))).size===1);
+ // Administrative resolution/case closure requires an issued concluding instrument.
+ const scheduled=await getDocs(query(collection(owner.db,'dockets'),where('caseId','==',caseId)));
+ for(const d of scheduled.docs)if(d.data().status==='Scheduled')await owner.call('resolveProceeding',{id:d.id,status:'Cancelled',reason:'Demo only; certify closure.'});
+ await assert.rejects(owner.call('updateCaseStatus',{caseId,status:'Closed',reason:'Missing concluding instrument.'}));
+ await owner.call('updateCaseStatus',{caseId,status:'Closed',reason:'Issued amended judgment resolves the matter.',closingDecisionId:amendment.id});
+ assert.equal((await getDoc(doc(owner.db,'cases',caseId))).data().closingDecisionNumber,issuedFinal.documentNumber);
+ assert.equal((await getDocs(query(collection(owner.db,'caseClosures'),where('caseId','==',caseId)))).size,1);
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}

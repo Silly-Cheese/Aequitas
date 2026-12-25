@@ -1318,7 +1318,12 @@
         "required": true
       }
     ],
-    "closedAllowed": true
+    "closedAllowed": true,
+    "dispositions": [
+      "Stay granted",
+      "Stay denied",
+      "Stay lifted"
+    ]
   },
   {
     "id": "postjudgment-enforcement",
@@ -1399,6 +1404,165 @@
       {
         "key": "s4",
         "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true,
+    "dispositions": [
+      "Further proceedings scheduled",
+      "Proceedings concluded"
+    ]
+  },
+  {
+    "id": "case-closure-order",
+    "title": "Order concluding proceedings",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history and operative decisions",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Outstanding issues and findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Basis for closure",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative direction",
+        "required": true
+      }
+    ],
+    "dispositions": [
+      "Proceedings concluded"
+    ]
+  },
+  {
+    "id": "compliance-report",
+    "title": "Compliance status report",
+    "category": "Party filing",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling order and obligation",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Steps taken and supporting record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Outstanding matters and requested action",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "judgment-satisfaction",
+    "title": "Acknowledgment of judgment satisfaction",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling judgment",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Performance and supporting record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Recorded satisfaction and limitations",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "postjudgment-review",
+    "title": "Order on post-judgment review",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling judgment and review request",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings on compliance",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Legal analysis",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative directions",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "certificate-record",
+    "title": "Certificate of record and docket",
+    "category": "Clerk record",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Case and record range",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Records identified and exclusions",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Certification and date",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "bench-memorandum",
+    "title": "Bench memorandum on submitted issue",
+    "category": "Chambers note",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Questions presented",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Record and authorities",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Analysis and unresolved matters",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Recommended next action",
         "required": true
       }
     ],
