@@ -8,7 +8,7 @@ export const formal=d=>Boolean(d?.templateId && Number.isInteger(d.version));
 export const published=d=>['Filed','Issued','Recorded'].includes(d?.state);
 export const isPendingMotion=d=>d?.category==='Motion'&&d.state==='Filed'&&d.motionStatus==='Pending';
 export const eligible=(t,c)=>!!t && !!c && (!t.caseTypes||t.caseTypes.includes(c.type)) && (c.status!=='Closed'||!!t.closedAllowed);
-export const canAmend=d=>formal(d)&&published(d)&&!d.supersededById&&!['Motion','Judicial ruling','Chambers note'].includes(d.category);
+export const canAmend=d=>formal(d)&&published(d)&&!d.supersededById&&!['notice-appeal','appellate-brief','appellate-opinion','appellate-mandate','appellate-concurrence','appellate-dissent'].includes(d.templateId)&&!['Motion','Judicial ruling','Chambers note'].includes(d.category);
 export const versionMatches=(d,version)=>formal(d)&&Number.isInteger(version)&&d.version===version;
 export function documentNumber(day,n){
   if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid document sequence.');
@@ -67,7 +67,7 @@ export function nextDocumentState(t){
   return 'Filed';
 }
 export function authorFor(role,c,cfg){
-  return role==='judge'?cfg.judgeName:role==='clerk'?'Office of the Clerk':role==='partyA'?c.partyA:c.partyB;
+  return role==='judge'?(c.assignedJudgeName||cfg.judgeName):role==='clerk'?'Office of the Clerk':role==='partyA'?c.partyA:c.partyB;
 }
 export function revisionSnapshot(d,action,day,actor,reason=''){
   // Preserve the immutable text, signature and metadata at each version.
