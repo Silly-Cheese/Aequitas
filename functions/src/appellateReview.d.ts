@@ -1,0 +1,14 @@
+import type {AppealRecord,AppealRecordItem,AppealIssue} from '../../src/types';
+export const REVIEW_STANDARDS:string[];
+export const STANDARD_GUIDANCE:Record<string,string>;
+export const ISSUE_RESULTS:string[];
+export const REVIEW_OUTCOMES:string[];
+export function issuesFor(a:AppealRecord):AppealIssue[];
+export function issueQuestions(issues:AppealIssue[]):string;
+export function issueStandards(issues:AppealIssue[]):string;
+export function issueRelief(issues:AppealIssue[]):string;
+export function reviewCurrent(a:AppealRecord):boolean;
+export function reviewAnalysis(a:AppealRecord):string;
+export function reviewDisposition(a:AppealRecord):string;
+export function opinionSections(a:AppealRecord):Record<string,string>;
+export function mandateInstructions(a:AppealRecord):string;
