@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // system/owner: immutable uid, schemaVersion and createdAt, server-created only.
+    // system/config: court settings, date, numbering counter and judge name.
+    // cases, caseDocuments, dockets, participants, courts, notifications,
+    // legalCodes, documentTemplates, auditLogs: owner-visible simulation records.
+    // All mutations are validated by callable Functions using Admin SDK;
+    // no client may create, update, delete or grant ownership.
+    function isAuthenticated() { return request.auth != null; }
+    function isOwner() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/system/owner)
+        && get(/databases/$(database)/documents/system/owner).data.uid == request.auth.uid;
+    }
+    match /system/{id} { allow get: if isOwner(); allow list, write: if false; }
+    match /{collection}/{id} {
+      allow read: if isOwner() && collection in [
+        'cases', 'caseDocuments', 'dockets', 'participants', 'courts',
+        'notifications', 'auditLogs', 'legalCodes', 'documentTemplates'
+      ];
+      allow write: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
