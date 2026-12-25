@@ -1241,5 +1241,167 @@
         "required": true
       }
     ]
+  },
+  {
+    "id": "appellate-concurrence",
+    "title": "Concurring opinion",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Majority opinion",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Separate reasoning",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ]
+  },
+  {
+    "id": "appellate-dissent",
+    "title": "Dissenting opinion",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Majority opinion",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Separate reasoning",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Disposition",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Appeal"
+    ]
+  },
+  {
+    "id": "postjudgment-stay",
+    "title": "Order granting or denying stay",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judgment challenged",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Findings and legal grounds",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Scope, duration and conditions",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "postjudgment-enforcement",
+    "title": "Post-judgment enforcement order",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Judgment and obligations",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Compliance record",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Findings and relief",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative directions",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "postjudgment-correction",
+    "title": "Order correcting clerical error",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Original judgment",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Clerical error and record support",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Correction and limits",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
+  },
+  {
+    "id": "remand-order",
+    "title": "Order on remand",
+    "category": "Judicial order",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Appellate mandate",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Scope of remanded issues",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Further proceedings",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      }
+    ],
+    "closedAllowed": true
   }
 ]

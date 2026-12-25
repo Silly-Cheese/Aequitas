@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
+import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
 import { LEGAL_CODES } from './legalCodes.js';
@@ -32,7 +33,10 @@ function notice(tx,day,title,body,caseId=null){
 function identifier(value){return input(()=>{if(typeof value!=='string'||! /^[A-Za-z0-9_-]{1,100}$/.test(value))throw Error('Invalid record identifier.');return value})}
 function signed(fn){return onCall(options,async request=>{const uid=authorized(request);return fn(request.data??{},uid);})}
 const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
-export const {configureSimulation,processSimulationEvents,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
+const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
+export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase}=appellate;
+export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
+export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
   const o=await ownerRef.get();
   if(o.exists && o.data().uid!==uid)throw new HttpsError('permission-denied','The existing institution belongs to another UID. Do not reassign it without a migration.');
@@ -46,8 +50,8 @@ export const initializeInstitution = signed(async(data,uid)=>{
     // Prevent replacement of a partial or manually installed database.
     const config=await tx.get(configRef);
     if(config.exists)throw new HttpsError('failed-precondition','Existing configuration needs manual review.');
-    tx.create(ownerRef,{uid,schemaVersion:3,createdAt:now()});
-    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,automationEnabled:true,autoIntake:true,intakeInterval:3,schemaVersion:3,createdAt:now()});
+    tx.create(ownerRef,{uid,schemaVersion:4,createdAt:now()});
+    tx.create(configRef,{judgeName,jurisdiction:'Commonwealth of Aequitas',simulationDate:INITIAL_DAY,nextCaseSequence:SEED_CASES.length+1,nextDocumentSequence:3,nextPrecedentSequence:1,judicialTitle:'District Judge',judicialCourtId:'district',automationEnabled:true,autoIntake:true,intakeInterval:3,schemaVersion:4,createdAt:now()});
     for(const {id,...court} of COURTS)tx.create(db.doc('courts/'+id),court);
     for(const {id,...person} of PEOPLE)tx.create(db.doc('participants/'+id),{...person,...(COUNSEL_PROFILES[id]?{strategy:COUNSEL_PROFILES[id].strategy}:{})});
     for(const {id,...code} of LEGAL_CODES)tx.create(db.doc('legalCodes/'+id),code);
@@ -81,6 +85,7 @@ export const initializeInstitution = signed(async(data,uid)=>{
 export const createCase = signed(async(data,uid)=>db.runTransaction(async tx=>{
   const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);
   assertOwner(owner,uid); const cfg=required(config);
+  if(data.type==='Appeal')throw new HttpsError('failed-precondition','Register appeals from an issued decision in the Appeals workspace.');
   const base=input(()=>makeCase(data,cfg.simulationDate,cfg.nextCaseSequence));const c={...base,...litigation.counselIds(base)};
   const ref=db.doc('cases/'+c.number);
   tx.create(ref,{...c,createdAt:now(),updatedAt:now()});
@@ -99,6 +104,7 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
   const reason=input(()=>bounded(data.reason,'Reason for change',3000));
   // Close only after all outstanding docket items have been resolved.
   if(data.status==='Closed'){
+    if(c.appealId&&!c.remandFromId)throw new HttpsError('failed-precondition','Registered appeals close through issuance of a mandate.');
     const q=await tx.get(db.collection('dockets').where('caseId','==',caseId));
     if(q.docs.some(d=>d.data().status==='Scheduled'))throw new HttpsError('failed-precondition','Complete or cancel scheduled proceedings before closing this case.');
     const records=await tx.get(db.collection('caseDocuments').where('caseId','==',caseId));
@@ -161,7 +167,7 @@ export const advanceSimulation = signed(async(data,uid)=>{
     const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);assertOwner(owner,uid);const cfg=required(config),day=input(()=>advanceDate(cfg.simulationDate,data.days));
     tx.update(configRef,{simulationDate:day});audit(tx,uid,day,'Simulation advanced',cfg.simulationDate+' → '+day);return day;
   });
-  try{return {date:day,...await litigation.process(uid)}}catch(e){console.error('Due event processing interrupted',e);return {date:day,warning:'Clock advanced. Some scheduled events could not be processed; use Process due events to retry safely.',backlog:true};}
+  try{return {date:day,...await litigation.process(uid),appellateBriefs:await appellate.processDue(uid)}}catch(e){console.error('Due event processing interrupted',e);return {date:day,warning:'Clock advanced. Some scheduled events could not be processed; use Process due events to retry safely.',backlog:true};}
 });
 export const updateProfile = signed(async(data,uid)=>db.runTransaction(async tx=>{
   const [owner,config]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);
@@ -200,6 +206,8 @@ export const createFormalDocument=signed(async(data,uid)=>db.runTransaction(asyn
     if(existing.data().caseId!==caseId||existing.data().templateId!==t.id)throw new HttpsError('already-exists','Draft request ID is already used.');
     return {id,version:existing.data().version};
   }
+  if(['notice-appeal','appellate-concurrence','appellate-dissent'].includes(t.id))throw new HttpsError('failed-precondition','Use the Appeals workspace to enter this linked instrument.');
+  if(LOCKED_TEMPLATES.includes(t.id)&&data.supersedesId)throw new HttpsError('failed-precondition','Appellate instruments cannot be amended through the general editor.');
   const v=input(()=>validateDraft(data,t,c)), relatedDocumentId=optionalId(data.relatedDocumentId), supersedesId=optionalId(data.supersedesId);
   const [related,previous]=await Promise.all([readRelated(tx,relatedDocumentId),readRelated(tx,supersedesId)]);
   input(()=>verifyRelation(t,caseId,related,relatedDocumentId));
@@ -245,12 +253,25 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     input(()=>verifyRelation(t,d.caseId,related,d.relatedDocumentId,true));
     if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
   }
+  if(action==='publish'&&isJudicial(t)&&d.signature?.name!==(c.assignedJudgeName||cfg.judgeName))throw new HttpsError('failed-precondition','Judicial assignment has changed. Return to draft and sign under the current assignment.');
+  if(action==='seal'&&d.templateId==='appellate-opinion'){const a=await tx.get(db.doc('appeals/'+c.number));if(a.exists&&a.data().publication==='Published')throw new HttpsError('failed-precondition','Published precedent cannot be sealed through this action.');}
+  if(['sign','publish'].includes(action)&&['postjudgment-stay','postjudgment-enforcement','postjudgment-correction','remand-order'].includes(t.id)){
+    if(t.id==='remand-order'){
+      if(!c.remandMandateId)throw new HttpsError('failed-precondition','A received appellate mandate is required.');
+      const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));
+      if(mandate.state!=='Issued'||!d.sections.s1.includes(mandate.documentNumber))throw new HttpsError('failed-precondition','Identify the exact received mandate number in the first section.');
+    }else{
+      const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
+      if(!records.docs.some(x=>{const r=x.data();return r.state==='Issued'&&!r.supersededById&&['judgment','criminal-verdict','civil-verdict','sentencing','injunction','appellate-opinion'].includes(r.templateId)&&d.sections.s1.includes(r.documentNumber)}))throw new HttpsError('failed-precondition','Identify the exact current issued decision number in the first section.');
+    }
+  }
+  const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
   const next={...d,version:d.version+1,updatedDate:day};
   let label='';
   switch(action){
     case 'sign':
       if(!isJudicial(t))throw new HttpsError('failed-precondition','Only a judicial instrument is signed by the judge.');
-      next.state='Signed';next.signature={name:cfg.judgeName,date:day,revision:d.revision};next.author=cfg.judgeName;label='Judicial instrument signed';break;
+      next.state='Signed';next.signature={name:c.assignedJudgeName||cfg.judgeName,date:day,revision:d.revision};next.author=c.assignedJudgeName||cfg.judgeName;label='Judicial instrument signed';break;
     case 'return':
       next.state='Draft';next.signature=null;label='Returned to draft';break;
     case 'discard':
@@ -271,6 +292,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
         audit(tx,uid,day,'Document superseded',old.documentNumber+' → '+next.documentNumber,d.caseId);
       }
       if(next.state==='Issued')litigation.afterDecision(tx,next,day);
+      appellate.applyPublication(tx,next,c,cfg,uid,appellatePublication);
       if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);
       tx.update(caseRef,{updatedDate:day,updatedAt:now()});
       break;

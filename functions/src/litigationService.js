@@ -159,7 +159,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
    if(c.status==='Closed'||o.status!=='Pending'||!['Accepted for review','Rejected','Revision requested'].includes(data.status))fail('This proposal is no longer available.');
    const reason=input(()=>bounded(data.reason,'Judicial explanation',3000)),day=cfg.simulationDate;
    if(data.status==='Revision requested'){if(o.revision>=3)fail('At most three simulated proposal versions are allowed.');createEvent(tx,makeEvent('offer-revision-'+keyOf(id),'offer-revision',advanceDate(day,2),o.caseId,{previousOfferId:id,revision:o.revision+1}))}
-   tx.update(r,{status:data.status,reason,resolvedDate:day});tx.create(db.collection('caseDocuments').doc(),{caseId:o.caseId,title:'Proposal review: '+data.status,type:'Clerk record',body:reason+'\nThis is not an operative judgment, plea or sentence. A separate judicial instrument is required.',author:cfg.judgeName,date:day,createdAt:now()});
+   tx.update(r,{status:data.status,reason,resolvedDate:day});tx.create(db.collection('caseDocuments').doc(),{caseId:o.caseId,title:'Proposal review: '+data.status,type:'Clerk record',body:reason+'\nThis is not an operative judgment, plea or sentence. A separate judicial instrument is required.',author:(c.assignedJudgeName||cfg.judgeName),date:day,createdAt:now()});
    tx.update(ref('cases',o.caseId),{updatedDate:day,updatedAt:now()});audit(tx,uid,day,'Proposal reviewed',o.kind+' · '+data.status,o.caseId);notice(tx,day,'Proposal '+data.status.toLowerCase(),reason,o.caseId);return {ok:true};
  }));
 
@@ -179,7 +179,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
    if(!validHearingMode(kind,c.type,mode))throw new HttpsError('invalid-argument','That proceeding does not support the requested mode.');
    const h={id,caseId:d.caseId,docketId:id,title:d.title,kind,mode,state:'Active',phase:'Opening',version:1,nextTranscriptSequence:1,date:cfg.simulationDate,currentWitnessId:null,offeredEvidenceId:null,pendingObjection:null,heardWitnessIds:[],jurors:[],juryReplacements:0,juryResult:null};
    transcript(tx,h,cfg.simulationDate,'Bailiff','Opening','All rise. The fictional court is now in session.');
-   transcript(tx,h,cfg.simulationDate,cfg.judgeName,'Bench','The matter of '+c.title+' is called. Allegations remain unproven. The record begins.');
+   transcript(tx,h,cfg.simulationDate,(c.assignedJudgeName||cfg.judgeName),'Bench','The matter of '+c.title+' is called. Allegations remain unproven. The record begins.');
    transcript(tx,h,cfg.simulationDate,'Office of the Clerk','Appearances',c.partyA+' appears by '+(counselProfile(c,'partyA')?.name||'simulated counsel')+'; '+c.partyB+' appears by '+(counselProfile(c,'partyB')?.name||'simulated counsel')+'.');
    const {id:discard,...fields}=h;tx.create(hr,{...fields,createdAt:now(),updatedAt:now()});
    tx.update(ref('cases',d.caseId),{status:'Hearing scheduled',updatedDate:cfg.simulationDate,updatedAt:now()});audit(tx,uid,cfg.simulationDate,'Proceeding opened',d.title,d.caseId);return {hearingId:id};
@@ -207,14 +207,14 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
    const party=side=>side==='Court'?'Court':counselProfile(c,side)?.name||(side==='partyA'?c.partyA:c.partyB);
    let label='';
    switch(action){
-     case 'pause':h.state='Paused';label='Session paused';add(cfg.judgeName,'Recess','The court stands in recess; the record remains open.');break;
+     case 'pause':h.state='Paused';label='Session paused';add((c.assignedJudgeName||cfg.judgeName),'Recess','The court stands in recess; the record remains open.');break;
      case 'resume':h.state='Active';label='Session resumed';add('Bailiff','Recess','Court reconvenes.');break;
-     case 'statement':label='Bench statement';add(cfg.judgeName,'Bench',note('Bench statement',8000));break;
+     case 'statement':label='Bench statement';add((c.assignedJudgeName||cfg.judgeName),'Bench',note('Bench statement',8000));break;
      case 'advance':{
        if(!hearingCanAdvance(h)||h.offeredEvidenceId)fail('Resolve any pending exhibits, witnesses, or objections before advancing.');
        if(h.mode==='Jury'&&h.phase==='Opening'&&!h.jurors.length)fail('Seat the jury before proceeding.');
        h.phase=phaseAfter(h.phase);label='Proceeding phase advanced';
-       add(cfg.judgeName,'Procedure','The court proceeds to '+h.phase.toLowerCase()+'.');
+       add((c.assignedJudgeName||cfg.judgeName),'Procedure','The court proceeds to '+h.phase.toLowerCase()+'.');
        if(h.phase==='Arguments'){
          add(party('partyA'),'Closing argument','The submitting party asks the court to evaluate the disputed matter and the admitted record. '+c.summary);
          add(party('partyB'),'Closing argument','The responding party contests unsupported allegations and asks the court to weigh the limitations and excluded material. Relief should follow only from established findings.');
@@ -230,7 +230,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
      case 'rule-evidence':{
        if(h.phase!=='Evidence'||evidence.status!=='Offered'||evidence.offeredHearingId!==id||!allowedStatus.includes(data.result))fail('Select a valid ruling on the offered exhibit.');
        const reason=note('Evidentiary findings');tx.update(ref('evidence',evidence.id),{status:data.result,ruling:reason,rulingDate:day,rulingHearingId:id});
-       add(cfg.judgeName,'Evidentiary ruling',evidence.code+' '+data.result.toLowerCase()+': '+reason);h.offeredEvidenceId=null;h.pendingObjection=null;label='Exhibit ruled';break;
+       add((c.assignedJudgeName||cfg.judgeName),'Evidentiary ruling',evidence.code+' '+data.result.toLowerCase()+': '+reason);h.offeredEvidenceId=null;h.pendingObjection=null;label='Exhibit ruled';break;
      }
      case 'call-witness':
        if(h.phase!=='Testimony'||h.currentWitnessId||h.pendingObjection||h.heardWitnessIds.includes(witness.id))fail('Call one new listed witness during testimony.');
@@ -245,14 +245,14 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
      }
      case 'release-witness':
        if(h.pendingObjection)fail('Resolve the objection before releasing the witness.');
-       add(cfg.judgeName,'Witness released',witness.name+' is excused.');h.currentWitnessId=null;label='Witness released';break;
+       add((c.assignedJudgeName||cfg.judgeName),'Witness released',witness.name+' is excused.');h.currentWitnessId=null;label='Witness released';break;
      case 'raise-objection':
        if(!['Evidence','Testimony','Arguments'].includes(h.phase)||h.pendingObjection||h.offeredEvidenceId)fail('An objection cannot be entered at this stage.');
        if(!['partyA','partyB'].includes(data.side)||!['Relevance','Foundation','Hearsay','Speculation','Form of question','Scope of argument'].includes(data.ground))throw new HttpsError('invalid-argument','Choose a recognized fictional objection.');
        h.pendingObjection={kind:'General',side:data.side,ground:data.ground};add(party(data.side),'Objection',data.ground+' — counsel requests a ruling.');label='Objection entered';break;
      case 'rule-objection':
        if(!h.pendingObjection||h.pendingObjection.kind!=='General'||!['Sustained','Overruled','Limited'].includes(data.result))fail('No general objection awaits that ruling.');
-       add(cfg.judgeName,'Objection ruling',data.result+': '+note('Reason'));h.pendingObjection=null;label='Objection ruled';break;
+       add((c.assignedJudgeName||cfg.judgeName),'Objection ruling',data.result+': '+note('Reason'));h.pendingObjection=null;label='Objection ruled';break;
      case 'seat-jury':
        if(h.mode!=='Jury'||h.phase!=='Opening'||h.jurors.length)fail('Only an unseated jury may be seated during opening.');
        h.jurors=juryPanel(parseInt(keyOf(h.caseId).slice(0,7),16));add('Office of the Clerk','Jury seated',h.jurors.map(j=>j.id+' '+j.name).join('; '));label='Jury seated';break;
@@ -273,7 +273,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
        if(h.phase!=='Deliberation'||h.currentWitnessId||h.offeredEvidenceId||h.pendingObjection||h.mode==='Jury'&&!h.juryResult||docket.status!=='Scheduled')fail('Finish the required courtroom stages and pending rulings before concluding.');
        const conclusion=note('Proceeding conclusion',8000),next=h.kind==='Trial'?'Under advisement':data.nextStatus;
        if(!['Under advisement','Pretrial'].includes(next))throw new HttpsError('invalid-argument','Choose a post-hearing case status.');
-       h.state='Concluded';h.concludedDate=day;h.outcome=conclusion;add(cfg.judgeName,'Conclusion',conclusion);add('Bailiff','Adjournment','Court is adjourned. A separate judicial instrument is required for any operative decision.');
+       h.state='Concluded';h.concludedDate=day;h.outcome=conclusion;add((c.assignedJudgeName||cfg.judgeName),'Conclusion',conclusion);add('Bailiff','Adjournment','Court is adjourned. A separate judicial instrument is required for any operative decision.');
        tx.update(ref('dockets',h.docketId),{status:'Completed',resolvedDate:day,outcome:conclusion,hearingId:id});tx.update(ref('cases',h.caseId),{status:next,updatedDate:day,updatedAt:now()});
        const seq=cfg.nextDocumentSequence||1;fileInstrument(tx,uid,c,cfg,day,'minutes-'+keyOf(id),{templateId:h.kind==='Trial'?'trial-minutes':'hearing-minutes',title:h.title+' · minutes',authorRole:'clerk',sections:h.kind==='Trial'?{s1:c.title+' · '+h.mode+' trial',s2:'Permanent transcript: '+id+' · '+h.heardWitnessIds.length+' witnesses heard.',s3:conclusion,s4:'Case '+next.toLowerCase()+'. No verdict, sentence or judgment is automatically issued.'}:{s1:c.title+' · '+h.kind,s2:'Permanent transcript: '+id,s3:h.heardWitnessIds.length+' witnesses heard; review exhibit register.',s4:conclusion,s5:'Case '+next.toLowerCase()+'.'}},seq,'courtroom');
        tx.update(configRef,{nextDocumentSequence:seq+1});label='Proceeding concluded';notice(tx,day,'Proceeding concluded: '+c.number,h.title+' · '+next,c.number);break;
