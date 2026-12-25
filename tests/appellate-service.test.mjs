@@ -4,11 +4,13 @@ import {MemoryDB} from './memory-firestore.mjs';
 import {createAppellateService,appealable,majority,panelFor,recordItem} from '../functions/src/appellateService.js';
 import {makeCase} from '../functions/src/domain.js';
 import {revisionSnapshot,authorFor,canAmend} from '../functions/src/paperwork.js';
-function fixture(){
+import {verdictDirectiveText,validateAppellateSentencing,activeAppellateVerdict,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
+import {eligibleClosingInstrument} from '../functions/src/administrationService.js';
+function fixture(type='Civil',priorDisposition='Not guilty'){
  const db=new MemoryDB(),uid='owner',ownerRef=db.doc('system/owner'),configRef=db.doc('system/config');
  const cfg={judgeName:'Judge Test',simulationDate:'2027-02-01',nextCaseSequence:2,nextDocumentSequence:2,nextPrecedentSequence:1,automationEnabled:true};
- const c={...makeCase({type:'Civil',courtId:'district',title:'Holt v. Lane',summary:'A fictional contract dispute',partyA:'Holt',partyB:'Lane',priority:'Standard'},cfg.simulationDate,1),status:'Closed'};
- const d={id:'judgment-1',caseId:c.number,templateId:'judgment',title:'Final judgment',type:'Final judgment',category:'Judicial decision',documentNumber:'DOC-2027-000001',version:3,revision:1,state:'Issued',author:cfg.judgeName,body:'ORIGINAL FINDING',signature:{name:cfg.judgeName,date:cfg.simulationDate,revision:1},sealed:false,date:cfg.simulationDate};
+ const c={...makeCase({type,courtId:'district',title:type==='Civil'?'Holt v. Lane':'State v. Lane',summary:type==='Civil'?'A fictional contract dispute':'A fictional criminal matter',partyA:type==='Civil'?'Holt':'State',partyB:'Lane',priority:'Standard'},cfg.simulationDate,1),status:'Closed'};
+ const d={id:'judgment-1',caseId:c.number,templateId:type==='Civil'?'judgment':'criminal-verdict',title:type==='Civil'?'Final judgment':'Criminal verdict',type:type==='Civil'?'Final judgment':'Criminal verdict',category:'Judicial decision',documentNumber:'DOC-2027-000001',version:3,revision:1,state:'Issued',author:cfg.judgeName,authorRole:'judge',body:'ORIGINAL FINDING',sections:{s1:'Count 1: fictional theft',s2:'ORIGINAL FINDING',s3:priorDisposition},disposition:type==='Civil'?'':priorDisposition,signature:{name:cfg.judgeName,date:cfg.simulationDate,revision:1},sealed:false,date:cfg.simulationDate};
  db.data.set(ownerRef.path,{uid});db.data.set(configRef.path,cfg);db.data.set('cases/'+c.number,c);db.data.set('caseDocuments/'+d.id,d);
  db.data.set('caseDocuments/draft',{caseId:c.number,title:'Draft',state:'Draft',body:'Unfiled'});
  db.data.set('caseDocuments/memo',{caseId:c.number,title:'Chambers memo',category:'Chambers note',state:'Recorded',body:'Private notes'});
@@ -19,7 +21,7 @@ function fixture(){
  const get=(n,id)=>db.data.get(n+'/'+id),advance=day=>db.data.set(configRef.path,{...get('system','config'),simulationDate:day});
  const file=()=>service.fileAppeal({caseId:c.number,decisionId:d.id,side:'partyB',issues:'Was contractual relief supported by the record?',relief:'Reverse and remand',standard:'De novo'});
  async function publish(id,templateId,doc){
-  const c=get('cases',id),a=get('appeals',id),d={id:id+'-'+templateId,caseId:id,templateId,documentNumber:'DOC-'+templateId+'-'+id,author:c.assignedJudgeName,signature:{name:c.assignedJudgeName},state:'Issued',version:3,revision:1,title:templateId,body:'Written operative instructions',sections:{s1:a.opinionNumber||'Opinion'},...doc};
+  const c=get('cases',id),a=get('appeals',id),d={id:id+'-'+templateId,caseId:id,templateId,documentNumber:'DOC-'+templateId+'-'+id,author:c.assignedJudgeName,signature:{name:c.assignedJudgeName,date:get('system','config').simulationDate,revision:1},state:'Issued',version:3,revision:1,date:get('system','config').simulationDate,filedDate:get('system','config').simulationDate,title:templateId,body:'Written operative instructions',sections:{s1:a.opinionNumber||'Opinion'},...doc};
   return db.runTransaction(async tx=>{const ctx=await service.preparePublication(tx,d,c,get('system','config'));tx.create(db.doc('caseDocuments/'+d.id),d);service.applyPublication(tx,d,c,get('system','config'),uid,ctx);return d;});
  }
  return {db,c,d,service,get,advance,file,publish};
@@ -84,4 +86,99 @@ test('oversized record compilation aborts without losing originals or consuming 
  const {db,c,service,file,get}=fixture();
  for(let i=0;i<301;i++)db.data.set('hearingTranscript/large-'+i,{caseId:c.number,text:'Recorded text',sequence:i});
  await assert.rejects(file(),/compilation limit|300-item/);assert.equal(db.records('appeals').length,0);assert.equal(get('system','config').nextCaseSequence,2);
+});
+
+async function readyVerdictAppeal(f,outcome='Modified'){
+ const {service,file,publish,get}=f,{caseId:id}=await file();
+ await service.generateAppellateBrief({caseId:id});
+ await service.generateAppellateBrief({caseId:id});
+ await service.submitAppeal({caseId:id,note:'Submitted on the certified fictional record.'});
+ await service.recordPanelVotes({caseId:id,votes:[outcome,outcome,outcome]});
+ const opinion=await publish(id,'appellate-opinion',{disposition:outcome});
+ await service.designatePublication({caseId:id,publication:'Unpublished'});
+ return {id,opinion,mandate:async(direction)=>publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s2:'Follow the appellate directions.',s3:direction?verdictDirectiveText(direction,f.c.number):'Enter the directed verdict and undertake appropriate further proceedings.'}})};
+}
+const guiltyDirection={disposition:'Guilty',details:'Count 1: Guilty under the appellate decision.'};
+test('explicit direction in newly issued mandate atomically replaces verdict and opens original case for sentencing',async()=>{
+ const f=fixture('Criminal'),{db,c,d,service,get,publish}=f,{id,opinion,mandate}=await readyVerdictAppeal(f);
+ const original={...get('caseDocuments',d.id)};
+ await assert.rejects(service.configureVerdictDirection({caseId:id,...guiltyDirection,confirm:false}));
+ await assert.rejects(async()=>service.configureVerdictDirection({caseId:id,...guiltyDirection,confirm:true},'outsider'));
+ await service.configureVerdictDirection({caseId:id,...guiltyDirection,confirm:true});
+ assert.equal(get('cases',c.number).status,'Closed');assert.deepEqual(get('caseDocuments',d.id),original);
+ await assert.rejects(publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s2:'Instructions',s3:'Different text.'}}),/exact recorded binding verdict direction/);
+ const issuedMandate=await mandate(guiltyDirection),a=get('appeals',id),trial=get('cases',c.number),effect=a.verdictImplementation;
+ assert.equal(a.stage,'Mandate issued');assert.equal(get('cases',id).status,'Closed');
+ assert.equal(trial.status,'Under advisement');assert.equal(trial.awaitingSentencing,true);
+ assert.equal(trial.closingDecisionId,null);assert.equal(trial.remandMandateId,issuedMandate.id);
+ assert.equal(effect.disposition,'Guilty');assert.equal(activeAppellateVerdict(trial).verdictId,effect.verdictId);
+ const entered={...get('caseDocuments',effect.verdictId),id:effect.verdictId},old=get('caseDocuments',d.id);
+ assert.equal(entered.state,'Issued');assert.equal(entered.templateId,'criminal-verdict');assert.equal(entered.disposition,'Guilty');
+ assert.equal(entered.supersedesId,d.id);assert.equal(entered.appellateMandateId,issuedMandate.id);
+ assert.match(entered.sections.s3,/Count 1: Guilty/);
+ assert.equal(old.body,original.body);assert.equal(old.disposition,'Not guilty');assert.equal(old.supersededById,entered.id);
+ assert.equal(canAmend(entered),false);assert.equal(old.version,original.version+1);
+ assert.ok(db.records('documentRevisions').some(r=>r.documentId===entered.id&&r.appellateMandateId===issuedMandate.id));
+ assert.ok(db.records('documentRevisions').some(r=>r.documentId===d.id&&r.supersededById===entered.id));
+ assert.ok(db.records('notifications').some(n=>n.title.startsWith('Sentencing required:')));
+ assert.equal(eligibleClosingInstrument(entered,trial,c.number),false);
+ const ordinary={...entered,templateId:'sentencing',documentNumber:'SENTENCE-1',id:'sentence1'};
+ assert.equal(eligibleClosingInstrument(ordinary,trial,c.number),false);
+ assert.throws(()=>validateAppellateSentencing({...ordinary,sections:{s1:'old verdict'}},trial),/current appellate-directed verdict/);
+ assert.doesNotThrow(()=>validateAppellateSentencing({...ordinary,sections:{s1:sentencingVerdictReference(effect)}},trial));
+ assert.throws(()=>validateAppellateSentencing(entered,trial),/appellate-directed verdict controls/);
+ const sentenced={...trial,awaitingSentencing:false,appellateVerdict:{...effect,sentencingId:'sentence1',sentencingNumber:'SENTENCE-1'}};
+ assert.equal(eligibleClosingInstrument(ordinary,sentenced,c.number),true);
+ assert.throws(()=>validateAppellateSentencing({...ordinary,sections:{s1:sentencingVerdictReference(effect)}},sentenced),/already been issued/);
+ assert.doesNotThrow(()=>validateAppellateSentencing({...ordinary,supersedesId:'sentence1',sections:{s1:sentencingVerdictReference(effect)}},sentenced));
+});
+test('already issued mandate supports confirmed legacy verdict implementation once without rewriting the mandate',async()=>{
+ const f=fixture('Criminal'),{db,c,d,service,get}=f,{id,mandate}=await readyVerdictAppeal(f);
+ const previousMandate=await mandate(),originalMandate=get('caseDocuments',previousMandate.id),seq=get('system','config').nextDocumentSequence;
+ assert.equal(get('cases',c.number).status,'Under advisement');
+ assert.equal(get('caseDocuments',d.id).supersededById,undefined);
+ const first=await service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,confirm:true});
+ assert.equal(first.awaitingSentencing,true);assert.equal(first.caseId,c.number);
+ const retry=await service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,confirm:true});
+ assert.deepEqual(retry,first);assert.equal(get('system','config').nextDocumentSequence,seq+1);
+ assert.deepEqual(get('caseDocuments',previousMandate.id),originalMandate);
+ await assert.rejects(service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,details:'Different outcome.',confirm:true}),/already has an implemented/);
+ assert.equal(db.records('caseDocuments').filter(x=>x.appellateMandateId===previousMandate.id).length,1);
+});
+test('acquittal direction does not enable sentencing and the entered verdict can conclude the case',async()=>{
+ const f=fixture('Criminal','Guilty'),{c,service,get}=f,{id,mandate}=await readyVerdictAppeal(f,'Reversed');
+ const direction={disposition:'Not guilty',details:'Count 1: Not guilty.'};
+ await service.configureVerdictDirection({caseId:id,...direction,confirm:true});
+ await mandate(direction);
+ const trial=get('cases',c.number),v=trial.appellateVerdict,doc=get('caseDocuments',v.verdictId);
+ assert.equal(trial.awaitingSentencing,false);assert.equal(v.sentencingRequired,false);
+ assert.equal(eligibleClosingInstrument(doc,trial,c.number),true);
+ assert.throws(()=>validateAppellateSentencing({templateId:'sentencing',sections:{s1:sentencingVerdictReference(v)}},trial),/does not authorize sentencing/);
+});
+test('a verdict direction cannot be applied to affirmation, unrelated judgment, or a superseded or stale case',async()=>{
+ for(const [type,outcome] of [['Criminal','Affirmed'],['Civil','Modified']]){
+  const f=fixture(type),{id}=await readyVerdictAppeal(f,outcome);
+  await assert.rejects(f.service.configureVerdictDirection({caseId:id,...guiltyDirection,confirm:true}));
+ }
+ const f=fixture('Criminal'),{id,mandate}=await readyVerdictAppeal(f);
+ await mandate();
+ f.db.data.set('cases/'+f.c.number,{...f.get('cases',f.c.number),remandMandateId:'later-mandate'});
+ await assert.rejects(f.service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,confirm:true}),/no longer open under this mandate/);
+ assert.equal(f.get('caseDocuments',f.d.id).supersededById,undefined);
+});
+test('existing sentences captured in the certified record are superseded; unresolved compliance blocks replacement',async()=>{
+ const f=fixture('Criminal','Guilty'),{db,c,service,get}=f;
+ const sentence={id:'old-sentence',caseId:c.number,templateId:'sentencing',state:'Issued',version:3,revision:1,author:'Judge Test',authorRole:'judge',title:'Old sentence',type:'Sentencing order',category:'Judicial decision',documentNumber:'DOC-2027-000090',sections:{s1:'Original verdict'},body:'Old sentence',date:'2027-02-01',signature:{name:'Judge Test',date:'2027-02-01',revision:1}};
+ db.data.set('caseDocuments/'+sentence.id,sentence);
+ db.data.set('complianceItems/old',{caseId:c.number,orderId:sentence.id,status:'Open'});
+ const {id,mandate}=await readyVerdictAppeal(f);
+ const direction={disposition:'Mixed verdict',details:'Count 1: Guilty; Count 2: Not guilty.'};
+ await assert.rejects(service.configureVerdictDirection({caseId:id,...direction,confirm:true}),/outstanding compliance/);
+ db.data.set('complianceItems/old',{caseId:c.number,orderId:sentence.id,status:'Satisfied'});
+ await service.configureVerdictDirection({caseId:id,...direction,confirm:true});
+ await mandate(direction);
+ const v=get('cases',c.number).appellateVerdict;
+ assert.equal(v.sentencingRequired,true);
+ assert.equal(get('caseDocuments',sentence.id).supersededById,v.verdictId);
+ assert.equal(get('caseDocuments',sentence.id).body,'Old sentence');
 });

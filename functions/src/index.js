@@ -5,6 +5,7 @@ import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
 import {createAdministrationService,eligibleClosingInstrument} from './administrationService.js';
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
+import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
 import { LEGAL_CODES } from './legalCodes.js';
@@ -37,7 +38,7 @@ const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
 export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
-export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase}=appellate;
+export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
@@ -109,6 +110,8 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
   // Close only after all outstanding docket items have been resolved.
   let closure=null;
   if(data.status==='Closed'){
+    const directed=activeAppellateVerdict(c);
+    if(directed?.sentencingRequired&&!directed.sentencingId)throw new HttpsError('failed-precondition','Issue the required sentence for the appellate-directed verdict before closing this case.');
     if(c.appealId&&!c.remandFromId)throw new HttpsError('failed-precondition','Registered appeals close through issuance of a mandate.');
     const q=await tx.get(db.collection('dockets').where('caseId','==',caseId));
     if(q.docs.some(d=>d.data().status==='Scheduled'))throw new HttpsError('failed-precondition','Complete or cancel scheduled proceedings before closing this case.');
@@ -268,6 +271,12 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     input(()=>validateDraft(d,t,c,true));
     input(()=>verifyRelation(t,d.caseId,related,d.relatedDocumentId,true));
     if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
+    const directed=activeAppellateVerdict(c);
+    input(()=>validateAppellateSentencing(d,c));
+    if(directed&&t.id==='sentencing'){
+      const currentVerdict=required(await tx.get(db.doc('caseDocuments/'+directed.verdictId)));
+      if(currentVerdict.caseId!==c.number||currentVerdict.state!=='Issued'||currentVerdict.supersededById||currentVerdict.documentNumber!==directed.verdictNumber||currentVerdict.disposition!==directed.disposition)throw new HttpsError('failed-precondition','The recorded appellate verdict is not current. Review the controlling mandate.');
+    }
   }
   if(action==='publish'&&isJudicial(t)&&d.signature?.name!==(c.assignedJudgeName||cfg.judgeName))throw new HttpsError('failed-precondition','Judicial assignment has changed. Return to draft and sign under the current assignment.');
   if(action==='seal'&&d.templateId==='appellate-opinion'){const a=await tx.get(db.doc('appeals/'+c.number));if(a.exists&&a.data().publication==='Published')throw new HttpsError('failed-precondition','Published precedent cannot be sealed through this action.');}
@@ -283,7 +292,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   }
   const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
   const next={...d,version:d.version+1,updatedDate:day};
-  let label='';
+  let label='',mandateEffect=null;
   switch(action){
     case 'sign':
       if(!isJudicial(t))throw new HttpsError('failed-precondition','Only a judicial instrument is signed by the judge.');
@@ -308,7 +317,13 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
         audit(tx,uid,day,'Document superseded',old.documentNumber+' → '+next.documentNumber,d.caseId);
       }
       if(next.state==='Issued')litigation.afterDecision(tx,next,day);
-      appellate.applyPublication(tx,next,c,cfg,uid,appellatePublication);
+      mandateEffect=appellate.applyPublication(tx,next,c,cfg,uid,appellatePublication)||null;
+      const directed=activeAppellateVerdict(c);
+      if(t.id==='sentencing'&&directed){
+        tx.update(caseRef,{awaitingSentencing:false,appellateVerdict:{...directed,sentencingId:id,sentencingNumber:next.documentNumber,sentencingDate:day}});
+        audit(tx,uid,day,'Appellate-directed sentencing completed',next.documentNumber+' · '+directed.verdictNumber,d.caseId);
+        notice(tx,day,'Sentence issued: '+d.caseId,'The appellate-directed verdict has been sentenced. Review the case for closure.',d.caseId);
+      }
       if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);
       tx.update(caseRef,{updatedDate:day,updatedAt:now()});
       break;
@@ -320,5 +335,5 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   }
   saveRecord(tx,ref,next,label,day,cfg.judgeName,reason);
   audit(tx,uid,day,label,next.documentNumber+' · '+next.title+(reason?' · '+reason:''),d.caseId);
-  return {id,version:next.version,state:next.state};
+  return {id,version:next.version,state:next.state,...(mandateEffect?{mandateEffect}:{})};
 }));

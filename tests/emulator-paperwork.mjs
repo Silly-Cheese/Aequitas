@@ -7,6 +7,7 @@ import {getAuth,connectAuthEmulator,signInWithEmailAndPassword} from 'firebase/a
 import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocs,collection,setDoc,query,where} from 'firebase/firestore';
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 import {templateFor} from '../functions/src/paperwork.js';
+import {verdictDirectiveText,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 const projectId='demo-aequitas';
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST&&process.env.FIREBASE_AUTH_EMULATOR_HOST,'Emulators are required; no production fallback.');
 assert.equal(process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||projectId,projectId,'Only demo-aequitas is permitted.');
@@ -90,5 +91,48 @@ try{
  await owner.call('updateCaseStatus',{caseId,status:'Closed',reason:'Issued amended judgment resolves the matter.',closingDecisionId:amendment.id});
  assert.equal((await getDoc(doc(owner.db,'cases',caseId))).data().closingDecisionNumber,issuedFinal.documentNumber);
  assert.equal((await getDocs(query(collection(owner.db,'caseClosures'),where('caseId','==',caseId)))).size,1);
- console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance and Firestore client-write denial.');
+ // End-to-end new and previously issued verdict-changing mandates, owner-only.
+ const issueIn=async(caseId,tid,key,sections={},disposition='')=>{
+  const tm=templateFor(tid),draft=await owner.call('createFormalDocument',{...make(tm),caseId,templateId:tid,requestId:key,sections:{...make(tm).sections,...sections},disposition});
+  await owner.call('transitionFormalDocument',{id:draft.id,version:1,action:'sign',confirm:true});
+  const result=await owner.call('transitionFormalDocument',{id:draft.id,version:2,action:'publish',confirm:true});
+  return {id:draft.id,doc:(await getDoc(doc(owner.db,'caseDocuments',draft.id))).data(),result};
+ };
+ for(const legacy of [false,true]){
+  const tag=legacy?'existing':'new',trialCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Demo '+tag,summary:'Fictional verdict implementation test.',partyA:'State',partyB:'Demo '+tag,priority:'Standard'})).id;
+  const original=await issueIn(trialCase,'criminal-verdict','demo-verdict-'+tag,{s1:'Count 1: fictional charge',s3:'Count 1: Not guilty.'},'Not guilty');
+  await owner.call('updateCaseStatus',{caseId:trialCase,status:'Closed',reason:'Original acquittal.',closingDecisionId:original.id});
+  const review=(await owner.call('fileAppeal',{caseId:trialCase,decisionId:original.id,side:'partyA',issues:'Review the fictional verdict.',standard:'De novo',relief:'Enter a replacement verdict and return for sentencing.'})).caseId;
+  await owner.call('generateAppellateBrief',{caseId:review});await owner.call('generateAppellateBrief',{caseId:review});
+  await owner.call('submitAppeal',{caseId:review,note:'Submitted.'});
+  await owner.call('recordPanelVotes',{caseId:review,votes:['Modified','Modified','Modified']});
+  const op=await issueIn(review,'appellate-opinion','demo-directed-opinion-'+tag,{},'Modified');
+  await owner.call('designatePublication',{caseId:review,publication:'Unpublished'});
+  const direction={disposition:'Guilty',details:'Count 1: Guilty under the fictional appellate opinion.'};
+  if(!legacy){
+   await assert.rejects(other.call('configureVerdictDirection',{caseId:review,...direction,confirm:true}));
+   await owner.call('configureVerdictDirection',{caseId:review,...direction,confirm:true});
+  }
+  const md=await issueIn(review,'appellate-mandate','demo-directed-mandate-'+tag,{s1:op.doc.documentNumber,s2:'Reopen for sentencing.',s3:legacy?'The appellate court directs that Count 1 be entered guilty.':verdictDirectiveText(direction,trialCase)});
+  if(legacy){
+   await assert.rejects(other.call('applyIssuedVerdictMandate',{caseId:review,...direction,confirm:true}));
+   const effect=await owner.call('applyIssuedVerdictMandate',{caseId:review,...direction,confirm:true});
+   assert.equal(effect.awaitingSentencing,true);
+   assert.deepEqual(await owner.call('applyIssuedVerdictMandate',{caseId:review,...direction,confirm:true}),effect);
+  }else assert.equal(md.result.mandateEffect.awaitingSentencing,true);
+  const reopened=(await getDoc(doc(owner.db,'cases',trialCase))).data(),v=reopened.appellateVerdict;
+  assert.equal(reopened.status,'Under advisement');assert.equal(reopened.awaitingSentencing,true);
+  assert.equal((await getDoc(doc(owner.db,'caseDocuments',original.id))).data().supersededById,v.verdictId);
+  assert.equal((await getDoc(doc(owner.db,'caseDocuments',v.verdictId))).data().disposition,'Guilty');
+  assert.equal((await getDoc(doc(owner.db,'cases',review))).data().status,'Closed');
+  await assert.rejects(owner.call('updateCaseStatus',{caseId:trialCase,status:'Closed',reason:'Premature closure',closingDecisionId:v.verdictId}));
+  const wrongDraft=await owner.call('createFormalDocument',{...make(templateFor('sentencing')),caseId:trialCase,templateId:'sentencing',requestId:'demo-wrong-sentence-'+tag});
+  await assert.rejects(owner.call('transitionFormalDocument',{id:wrongDraft.id,version:1,action:'sign',confirm:true}));
+  const sentence=await issueIn(trialCase,'sentencing','demo-directed-sentence-'+tag,{s1:sentencingVerdictReference(v),s3:'Fictional sentence terms reviewed by the player.',s5:'Sentence imposed in the fictional simulation.'});
+  const sentenced=(await getDoc(doc(owner.db,'cases',trialCase))).data();
+  assert.equal(sentenced.awaitingSentencing,false);assert.equal(sentenced.appellateVerdict.sentencingId,sentence.id);
+  await owner.call('updateCaseStatus',{caseId:trialCase,status:'Closed',reason:'Appellate-directed sentence issued.',closingDecisionId:sentence.id});
+  assert.equal((await getDoc(doc(owner.db,'cases',trialCase))).data().status,'Closed');
+ }
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}

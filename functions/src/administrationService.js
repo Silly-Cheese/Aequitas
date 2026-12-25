@@ -1,9 +1,15 @@
 import {HttpsError} from 'firebase-functions/v2/https';
 import {bounded,dateOnly} from './domain.js';
+import {activeAppellateVerdict} from './verdictMandate.js';
 
 export const closingTypes=['judgment','sentencing','civil-verdict','case-closure-order','remand-order'];
 export function eligibleClosingInstrument(d,c,id){
  if(!d||d.caseId!==id||d.state!=='Issued'||d.supersededById||!Number.isInteger(d.version))return false;
+ const directed=activeAppellateVerdict(c);
+ if(directed){
+  if(directed.sentencingRequired)return !!directed.sentencingId&&d.templateId==='sentencing'&&d.documentNumber===directed.sentencingNumber;
+  return d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'&&d.documentNumber===directed.verdictNumber;
+ }
  if(c.remandFromId){
   if(!['judgment','sentencing','case-closure-order','remand-order','civil-verdict'].includes(d.templateId))return false;
   return d.templateId!=='remand-order'||d.disposition==='Proceedings concluded';
