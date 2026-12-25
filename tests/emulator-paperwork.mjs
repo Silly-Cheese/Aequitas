@@ -98,6 +98,23 @@ try{
   const result=await owner.call('transitionFormalDocument',{id:draft.id,version:2,action:'publish',confirm:true});
   return {id:draft.id,doc:(await getDoc(doc(owner.db,'caseDocuments',draft.id))).data(),result};
  };
+ // Ordinary mixed verdict must lead to a linked sentence, not an unrelated judgment.
+ const ordinary=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Ordinary demo',summary:'Fictional multi-count case.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
+ const ordinaryVerdict=await issueIn(ordinary,'criminal-verdict','demo-ordinary-mixed-001',{s1:'Count 1: fictional charge; Count 2: fictional charge',s3:'Count 1 | First fictional charge | Guilty\nCount 2 | Second fictional charge | Not guilty'},'Mixed verdict');
+ assert.equal((await getDoc(doc(owner.db,'cases',ordinary))).data().awaitingSentencing,true);
+ const unrelated=await issueIn(ordinary,'judgment','demo-unrelated-judgment-001');
+ await assert.rejects(owner.call('updateCaseStatus',{caseId:ordinary,status:'Closed',reason:'Premature',closingDecisionId:unrelated.id}));
+ const ordinaryBad=await owner.call('createFormalDocument',{...make(templateFor('sentencing')),caseId:ordinary,templateId:'sentencing',requestId:'demo-ordinary-bad-sentence'});
+ await assert.rejects(owner.call('transitionFormalDocument',{id:ordinaryBad.id,version:1,action:'sign',confirm:true}));
+ const ordinarySentence=await issueIn(ordinary,'sentencing','demo-ordinary-sentence-001',{s1:'Controlling verdict: '+ordinaryVerdict.doc.documentNumber,s3:'Count 1: fictional supervision; Count 2 not sentenced.'});
+ assert.equal((await getDoc(doc(owner.db,'cases',ordinary))).data().awaitingSentencing,false);
+ await owner.call('updateCaseStatus',{caseId:ordinary,status:'Closed',reason:'Sentence issued',closingDecisionId:ordinarySentence.id});
+ for(const type of ['Family','Probate']){
+  const id=(await owner.call('createCase',{type,courtId:'district',title:'In re '+type+' demo',summary:'Fictional petition.',partyA:'Applicant',partyB:'Interested party',priority:'Standard'})).id;
+  const decision=await issueIn(id,type==='Family'?'family-determination':'probate-determination','demo-special-'+type.toLowerCase()+'-001',{},'For claimant');
+  await owner.call('updateCaseStatus',{caseId:id,status:'Closed',reason:'Written determination issued',closingDecisionId:decision.id});
+  assert.equal((await getDoc(doc(owner.db,'cases',id))).data().status,'Closed');
+ }
  for(const legacy of [false,true]){
   const tag=legacy?'existing':'new',trialCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Demo '+tag,summary:'Fictional verdict implementation test.',partyA:'State',partyB:'Demo '+tag,priority:'Standard'})).id;
   const original=await issueIn(trialCase,'criminal-verdict','demo-verdict-'+tag,{s1:'Count 1: fictional charge',s3:'Count 1: Not guilty.'},'Not guilty');

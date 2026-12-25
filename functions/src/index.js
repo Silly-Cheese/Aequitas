@@ -5,6 +5,7 @@ import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
 import {createAdministrationService,eligibleClosingInstrument} from './administrationService.js';
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
+import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,penalCase} from './trialDecisions.js';
 import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
@@ -119,6 +120,7 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
     if(records.docs.some(d=>isPendingMotion(d.data())))throw new HttpsError('failed-precondition','Resolve or withdraw pending motions before closing this case.');
     const selected=identifier(data.closingDecisionId),instrument=records.docs.find(d=>d.id===selected);
     if(!instrument||!eligibleClosingInstrument(instrument.data(),c,caseId))throw new HttpsError('failed-precondition','Select an issued current concluding instrument. A guilty verdict alone is not a final sentencing order.');
+    input(()=>validateTrialClosure(c,records.docs.map(x=>({...x.data(),id:x.id})),selected));
     const closing=instrument.data();
     if(c.remandMandateId){
       const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));
@@ -273,6 +275,10 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
     const directed=activeAppellateVerdict(c);
     input(()=>validateAppellateSentencing(d,c));
+    if(penalCase(c)&&!directed&&['criminal-verdict','sentencing'].includes(t.id)){
+      const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
+      input(()=>validateTrialInstrument(d,c,records.docs.map(x=>({...x.data(),id:x.id}))));
+    }
     if(directed&&t.id==='sentencing'){
       const currentVerdict=required(await tx.get(db.doc('caseDocuments/'+directed.verdictId)));
       if(currentVerdict.caseId!==c.number||currentVerdict.state!=='Issued'||currentVerdict.supersededById||currentVerdict.documentNumber!==directed.verdictNumber||currentVerdict.disposition!==directed.disposition)throw new HttpsError('failed-precondition','The recorded appellate verdict is not current. Review the controlling mandate.');
@@ -287,7 +293,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       if(mandate.state!=='Issued'||!d.sections.s1.includes(mandate.documentNumber))throw new HttpsError('failed-precondition','Identify the exact received mandate number in the first section.');
     }else{
       const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
-      if(!records.docs.some(x=>{const r=x.data();return r.state==='Issued'&&!r.supersededById&&['judgment','criminal-verdict','civil-verdict','sentencing','injunction','appellate-opinion'].includes(r.templateId)&&d.sections.s1.includes(r.documentNumber)}))throw new HttpsError('failed-precondition','Identify the exact current issued decision number in the first section.');
+      if(!records.docs.some(x=>{const r=x.data();return r.state==='Issued'&&!r.supersededById&&['judgment','criminal-verdict','civil-verdict','family-determination','probate-determination','sentencing','injunction','appellate-opinion'].includes(r.templateId)&&d.sections.s1.includes(r.documentNumber)}))throw new HttpsError('failed-precondition','Identify the exact current issued decision number in the first section.');
     }
   }
   const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
@@ -323,6 +329,11 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
         tx.update(caseRef,{awaitingSentencing:false,appellateVerdict:{...directed,sentencingId:id,sentencingNumber:next.documentNumber,sentencingDate:day}});
         audit(tx,uid,day,'Appellate-directed sentencing completed',next.documentNumber+' · '+directed.verdictNumber,d.caseId);
         notice(tx,day,'Sentence issued: '+d.caseId,'The appellate-directed verdict has been sentenced. Review the case for closure.',d.caseId);
+      }
+      const trialPatch=trialVerdictPatch(next,c);
+      if(trialPatch){
+        tx.update(caseRef,trialPatch);
+        if(t.id==='criminal-verdict'&&trialPatch.awaitingSentencing)notice(tx,day,'Sentencing required: '+d.caseId,'Verdict '+next.documentNumber+' is issued. Open Decisions to prepare sentencing.',d.caseId);
       }
       if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);
       tx.update(caseRef,{updatedDate:day,updatedAt:now()});

@@ -738,6 +738,86 @@
     ]
   },
   {
+    "id": "family-determination",
+    "title": "Family determination and order",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Petitions and interests before the court",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Notice, circumstances and findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Determinations on each petition",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Support, arrangements and protective conditions",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Operative directions and review",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Family"
+    ],
+    "dispositions": [
+      "For claimant",
+      "For respondent",
+      "Mixed verdict"
+    ]
+  },
+  {
+    "id": "probate-determination",
+    "title": "Probate decree and directions",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Petitions, estate and interested parties",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Notice, inventory and fiduciary findings",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Determinations on each petition",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Appointment, accounting and estate directions",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Operative decree and reporting",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Probate"
+    ],
+    "dispositions": [
+      "For claimant",
+      "For respondent",
+      "Mixed verdict"
+    ]
+  },
+  {
     "id": "judgment",
     "title": "Final judgment",
     "category": "Judicial decision",

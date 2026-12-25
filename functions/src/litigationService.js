@@ -22,7 +22,7 @@ export function createLitigationService({db,ownerRef,configRef,now,audit,notice,
  }
  function seedArrival(tx,day,interval=3){createEvent(tx,nextArrival(day,interval))}
  function afterDecision(tx,d,day){
-   const kind=d.category==='Judicial ruling'?'post-ruling':['criminal-verdict','civil-verdict','judgment','sentencing'].includes(d.templateId)?'post-decision':null;
+   const kind=d.category==='Judicial ruling'?'post-ruling':['criminal-verdict','civil-verdict','family-determination','probate-determination','judgment','sentencing'].includes(d.templateId)?'post-decision':null;
    if(kind)createEvent(tx,makeEvent(kind+'-'+keyOf(d.id),kind,advanceDate(day,1),d.caseId,{relatedDocumentId:d.id}));
  }
  // Only this server helper creates simulated formal filings. It follows Gen 2 validation and revision history.

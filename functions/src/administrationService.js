@@ -2,7 +2,7 @@ import {HttpsError} from 'firebase-functions/v2/https';
 import {bounded,dateOnly} from './domain.js';
 import {activeAppellateVerdict} from './verdictMandate.js';
 
-export const closingTypes=['judgment','sentencing','civil-verdict','case-closure-order','remand-order'];
+export const closingTypes=['judgment','sentencing','civil-verdict','family-determination','probate-determination','case-closure-order','remand-order'];
 export function eligibleClosingInstrument(d,c,id){
  if(!d||d.caseId!==id||d.state!=='Issued'||d.supersededById||!Number.isInteger(d.version))return false;
  const directed=activeAppellateVerdict(c);
@@ -11,12 +11,12 @@ export function eligibleClosingInstrument(d,c,id){
   return d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'&&d.documentNumber===directed.verdictNumber;
  }
  if(c.remandFromId){
-  if(!['judgment','sentencing','case-closure-order','remand-order','civil-verdict'].includes(d.templateId))return false;
+  if(!['judgment','sentencing','case-closure-order','remand-order','civil-verdict','family-determination','probate-determination'].includes(d.templateId))return false;
   return d.templateId!=='remand-order'||d.disposition==='Proceedings concluded';
  }
  return closingTypes.filter(t=>t!=='remand-order').includes(d.templateId)||d.templateId==='criminal-verdict'&&d.disposition==='Not guilty';
 }
-export const TRACKABLE=['judgment','sentencing','probation','injunction','general-order','scheduling-order','motion-ruling','postjudgment-enforcement','postjudgment-correction','remand-order'];
+export const TRACKABLE=['judgment','family-determination','probate-determination','sentencing','probation','injunction','general-order','scheduling-order','motion-ruling','postjudgment-enforcement','postjudgment-correction','remand-order'];
 export const trackable=(d,caseId)=>d?.caseId===caseId&&d.state==='Issued'&&!d.supersededById&&TRACKABLE.includes(d.templateId)&&Number.isInteger(d.version);
 export const terminal=s=>['Satisfied','Waived'].includes(s);
 export function complianceTransition(state,action){
