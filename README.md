@@ -17,6 +17,8 @@ A private, single-player judicial administration simulator. All cases, people an
 
 The document workspace opens in **Guided** mode, with plain-language questions, examples, record references and a required-section checklist. Select the case and document type, then work through each section. Expand “Read linked motion & case record” and the fictional legal research panels while drafting. Where available, insert the actual procedural filing metadata as a starting point; this never writes findings, legal conclusions or decisions for you. Switch to **Full editor** at any time without losing your text. In both modes, save drafts before signing and issuing judicial instruments (or filing other documents). The formal record, version history and server-side validations are unchanged.
 
+**Auto-fill draft:** Available in Guided and Full editor modes. Open Auto-fill to preview suggestions based on actual case and filing metadata, attributed motion relief and charge/claim filings, and the selected simple motion disposition. Select up to three actual fictional code provisions and optionally supply concise answers for any section; these become editable draft paragraphs. Complex decisions, findings, and instructions require the player’s own information. By default, only blank sections are filled; explicitly opt in to replacing individual written sections. Undo restores text that is still unchanged after the last fill. All generation runs locally in the browser; no AI service, new Firebase deployment, or Storage is required. Nothing is saved, signed, filed, or issued automatically.
+
 ## Generation 2 — formal judicial documents
 
 - Document workspace, motion register, per-case electronic files and a searchable template library of 36 structured instruments.
