@@ -13,6 +13,10 @@ A private, single-player judicial administration simulator. All cases, people an
 - Simulation clock (advance 1–30 days), clerk inbox, audit register and editable judge display name.
 - Responsive judicial chambers UI with no external AI or Firebase Storage.
 
+## Guided document drafting
+
+The document workspace opens in **Guided** mode, with plain-language questions, examples, record references and a required-section checklist. Select the case and document type, then work through each section. Expand “Read linked motion & case record” and the fictional legal research panels while drafting. Where available, insert the actual procedural filing metadata as a starting point; this never writes findings, legal conclusions or decisions for you. Switch to **Full editor** at any time without losing your text. In both modes, save drafts before signing and issuing judicial instruments (or filing other documents). The formal record, version history and server-side validations are unchanged.
+
 ## Generation 2 — formal judicial documents
 
 - Document workspace, motion register, per-case electronic files and a searchable template library of 36 structured instruments.
