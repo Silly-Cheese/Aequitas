@@ -9,7 +9,7 @@ export const APPELLATE_JUDGES={appeals:['Justice Arden Bell','Justice Mira Sloan
 export const APPEAL_TEMPLATES=['appellate-brief','appellate-opinion','appellate-mandate'];
 export const LOCKED_TEMPLATES=['notice-appeal',...APPEAL_TEMPLATES,'appellate-concurrence','appellate-dissent'];
 export const appealable=(d,c)=>d?.caseId===c.number&&d.state==='Issued'&&Number.isInteger(d.version)&&!d.supersededById&&(
- ['district','municipal'].includes(c.courtId)&&['judgment','criminal-verdict','civil-verdict','sentencing','injunction'].includes(d.templateId)||
+ ['district','municipal'].includes(c.courtId)&&['judgment','criminal-verdict','civil-verdict','family-determination','probate-determination','sentencing','injunction'].includes(d.templateId)||
  c.courtId==='appeals'&&d.templateId==='appellate-opinion');
 export const reviewCourt=court=>['district','municipal'].includes(court)?'appeals':court==='appeals'?'supreme':null;
 export function panelFor(court,excluded=[]){const result=(APPELLATE_JUDGES[court]||[]).filter(n=>!excluded.includes(n)).slice(0,3);if(result.length!==3)throw Error('A disinterested panel could not be assigned.');return result;}

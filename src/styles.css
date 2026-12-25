@@ -267,3 +267,28 @@
 .verdict-change-result{display:flex;gap:12px;align-items:flex-start;padding:14px;margin:0 0 15px;color:#254e6c;background:#edf5f0;border:1px solid #d4e5dc;border-radius:8px}
 .verdict-change-result svg{flex:none;color:#357454}.verdict-change-result h3{font-size:15px;color:#25483b;margin:0 0 5px}.verdict-change-result p{font-size:13px;line-height:1.5;color:#496759;margin:0}
 @media(max-width:750px){.appeal-sentence-banner{flex-wrap:wrap;align-items:flex-start;padding:13px;gap:10px}.appeal-sentence-banner>.btn{width:100%;justify-content:center}}
+
+/* Deliberation and sentencing desk */
+.decision-workspace{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:20px;align-items:start}
+.decision-main{min-width:0;display:grid;gap:16px}
+.decision-hero{background:#172b3c;color:#fff;border:1px solid #253e50;border-radius:12px;padding:23px;display:flex;gap:16px;align-items:center}
+.decision-hero h2{font-size:25px;color:white;margin:0 0 5px;font-family:Georgia,serif;font-weight:500}
+.decision-hero p{color:#e3e9ed;margin:0 0 6px}.decision-hero small{color:#cbb58a;line-height:1.5}
+.decision-hero-icon{flex:none;background:#314452;color:#e9d3a3;border-radius:10px;padding:13px;display:grid;place-items:center}
+.decision-steps{display:flex;gap:8px;flex-wrap:wrap}.decision-steps>div{display:flex;align-items:center;gap:7px;padding:8px 11px;background:#fff;border:1px solid #e0e3e3;border-radius:8px;font-size:12px;color:#58636b}.decision-steps span{display:grid;place-items:center;background:#ebeeee;width:21px;height:21px;border-radius:50%;font-weight:600}.decision-steps .done{color:#27604d}.decision-steps .done span{background:#dcece4;color:#27604d}
+.decision-reference{position:sticky;top:84px;max-height:calc(100vh - 103px);overflow:auto;min-width:0}
+.decision-reference .panel-body{display:grid;gap:9px}.decision-reference h3{font-size:14px;margin:12px 0 0}.decision-reference p{font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0}
+.decision-reference .reference-record{border-bottom:1px solid #e5e8e8;padding:10px 0;overflow-wrap:anywhere}.decision-reference small{display:block;line-height:1.5}
+.decision-question{background:#f4efe4;color:#65542e;padding:13px;border-radius:7px;line-height:1.6;font-size:13px}
+.decision-file{display:flex;gap:9px;align-items:flex-start;background:transparent;border:0;border-bottom:1px solid #e5e8e8;text-align:left;color:#203a50;padding:10px 0;cursor:pointer}.decision-file small{color:#67727b}.decision-file svg{flex:none;margin-top:2px}
+.decision-form .panel-head h2,.decision-reference h2{display:flex;align-items:center;gap:8px}.decision-form .panel-body{display:grid;gap:16px}
+.decision-count{border:1px solid #dce2e2;background:#fcfdfc;border-radius:10px;padding:17px;display:grid;gap:13px;min-width:0}
+.decision-count-head{display:flex;justify-content:space-between;align-items:center;color:#22374a;border-bottom:1px solid #e5e9e7;padding-bottom:10px}
+.decision-options{display:flex;flex-wrap:wrap;gap:8px}.decision-options button{background:#fff;border:1px solid #cbd3d8;border-radius:7px;padding:10px 15px;color:#243c50;cursor:pointer;font-weight:600}.decision-options button.chosen{background:#1d3b54;color:white;border-color:#1d3b54;box-shadow:0 0 0 2px #e2cfa7}
+.decision-evidence{border:1px solid #e3e8e6;border-radius:7px;padding:10px 13px;display:grid;gap:8px}.decision-evidence legend{font-size:12px;color:#65747e}.decision-evidence label{display:flex;align-items:center;gap:7px;font-weight:400;font-size:13px}.decision-evidence input{width:auto}
+.decision-result{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.decision-result small{display:block;color:#697781;margin-top:5px}
+.decision-complete{display:flex;gap:12px;align-items:center;background:#edf5f1;border:1px solid #cbded3;border-radius:10px;padding:17px;color:#285b45}.decision-complete>div{flex:1}.decision-complete p{margin:5px 0 0;font-size:13px}
+.sentence-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.sentence-totals>div{border:1px solid #dce2e5;border-radius:8px;padding:12px;background:#f0f4f5;min-width:0}.sentence-totals small{display:block;color:#53616a;font-size:12px}.sentence-totals strong{font-size:20px;color:#16354d;display:block;margin-top:5px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.decision-next{justify-self:end}.decision-form label textarea,.decision-form label input,.decision-form label select{width:100%}
+.decision-form .decision-evidence input{width:auto}
+@media(max-width:1050px){.decision-workspace{grid-template-columns:1fr}.decision-reference{position:static;max-height:none}.decision-reference{grid-row:1}.decision-reference .panel-body{max-height:430px;overflow:auto}}
