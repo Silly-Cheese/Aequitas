@@ -11,7 +11,7 @@ export function sentencingSections(c:CaseRecord|undefined,docs:DocumentRecord[]=
  const v=activeAppellateVerdict(c);
  if(v?.sentencingRequired)return {s1:sentencingVerdictReference(v)+'\n'+v.details};
  const trial=c&&trialState(c,docs).verdict;
- return trial&&trial.disposition!=='Not guilty'?{s1:'Controlling verdict: '+trial.documentNumber+' · '+trial.disposition+'\n'+(trial.sections?.s3||'')}:undefined;
+ return trial&&trial.disposition!=='Not guilty'?{s1:'Controlling verdict: '+trial.documentNumber+' · '+trial.disposition+(c?.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId?'\nControlling resentencing mandate: '+c.sentenceRemand.mandateNumber:'')+'\n'+(trial.sections?.s3||'')}:undefined;
 }
 export function sentencingSelection(c:CaseRecord,docs:DocumentRecord[]):PaperSelection{
  const v=activeAppellateVerdict(c);

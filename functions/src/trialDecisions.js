@@ -23,6 +23,9 @@ export function verdictCounts(verdict){
 export function validateTrialInstrument(d,c,docs){
  if(!penalCase(c)||activeAppellateVerdict(c)||!['criminal-verdict','sentencing'].includes(d.templateId))return;
  const s=trialState(c,docs);
+ const remand=c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId?c.sentenceRemand:null;
+ if(remand&&d.templateId==='criminal-verdict')throw Error('The existing verdict controls this sentencing remand. Only the sentence was reversed.');
+ if(remand&&d.templateId==='sentencing'&&!(d.sections?.s1||'').split(/[^A-Za-z0-9-]+/).includes(remand.mandateNumber))throw Error('Identify the controlling resentencing mandate '+remand.mandateNumber+' in Convictions and verdict.');
  if(s.conflict)throw Error('Multiple current verdicts or sentences exist. Review the record before entering another decision.');
  if(d.templateId==='criminal-verdict'){
   if(s.verdict&&d.supersedesId!==s.verdict.id)throw Error('A current verdict already exists. Open it for an authorized amendment or appeal.');
