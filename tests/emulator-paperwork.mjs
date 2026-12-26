@@ -164,13 +164,26 @@ try{
  await assert.rejects(owner.call('transitionFormalDocument',{id:incomplete.id,version:1,action:'sign',confirm:true}),/capital-case review/);
  const appealedSentence=await issueIn(sentenceCase,'sentencing','demo-sentence-source-order',capSections);
  assert.match(appealedSentence.doc.body,/Death penalty/);
- await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Sentence issued',closingDecisionId:appealedSentence.id});
- const sentenceAppeal=await owner.call('fileAppeal',{caseId:sentenceCase,decisionId:appealedSentence.id,side:'partyB',issues:'Review the sentence.',standard:'De novo',relief:'Set aside and resentence.'});
+ const sentenceAppeal=appealedSentence.result.capitalAppeal;
+ assert.ok(sentenceAppeal?.caseId);assert.equal(sentenceAppeal.created,true);
+ const registered=(await getDoc(doc(owner.db,'appeals',sentenceAppeal.caseId))).data();
+ assert.equal(registered.mandatoryCapitalReview,true);assert.equal(registered.registrationMode,'Automatic at issuance');assert.equal(registered.sourceDecisionId,appealedSentence.id);assert.equal(registered.sourceDecisionVersion,appealedSentence.doc.version);
+ assert.equal((await getDoc(doc(owner.db,'cases',sentenceAppeal.caseId))).data().priority,'Urgent');
+ const capitalRecord=await getDocs(query(collection(owner.db,'appealRecordItems'),where('appealId','==',sentenceAppeal.caseId)));
+ const certifiedSentence=capitalRecord.docs.find(x=>x.data().sourceId===appealedSentence.id).data();
+ assert.equal(certifiedSentence.state,'Issued');assert.equal(certifiedSentence.version,appealedSentence.doc.version);assert.equal(certifiedSentence.body,appealedSentence.doc.body);
+ await assert.rejects(other.call('recoverCapitalAppeal',{caseId:sentenceCase,decisionId:appealedSentence.id}));
+ assert.deepEqual(await owner.call('recoverCapitalAppeal',{caseId:sentenceCase,decisionId:appealedSentence.id}),{caseId:sentenceAppeal.caseId,created:false});
+ await assert.rejects(owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Premature case closure.',closingDecisionId:appealedSentence.id}),/mandatory capital appeal/);
+
  await owner.call('generateAppellateBrief',{caseId:sentenceAppeal.caseId});
  await owner.call('generateAppellateBrief',{caseId:sentenceAppeal.caseId});
  await owner.call('submitAppeal',{caseId:sentenceAppeal.caseId,note:'Submitted on the briefs.'});
  await owner.call('recordPanelVotes',{caseId:sentenceAppeal.caseId,votes:['Reversed','Reversed','Reversed']});
- const sentenceOpinion=await issueIn(sentenceAppeal.caseId,'appellate-opinion','demo-sentence-appeal-opinion',{s5:'Reverse the sentence, preserve the verdict and return for resentencing.'},'Reversed');
+ const capitalVoted=(await getDoc(doc(owner.db,'appeals',sentenceAppeal.caseId))).data();
+ await owner.call('recordAppealReview',{caseId:sentenceAppeal.caseId,panelVersion:capitalVoted.panelVersion,expectedReviewVersion:0,findings:capitalVoted.issueList.map(issue=>({number:issue.number,result:'Material error',reason:'Fictional finding requires further proceedings.',references:[certifiedSentence.position]})),overall:'Reverse the sentence, preserve the verdict and return for resentencing.'});
+ const capitalReviewed=(await getDoc(doc(owner.db,'appeals',sentenceAppeal.caseId))).data();
+ const sentenceOpinion=await issueIn(sentenceAppeal.caseId,'appellate-opinion','demo-sentence-appeal-opinion',opinionSections(capitalReviewed),'Reversed');
  await owner.call('designatePublication',{caseId:sentenceAppeal.caseId,publication:'Unpublished'});
  const sentenceMandate=await issueIn(sentenceAppeal.caseId,'appellate-mandate','demo-sentence-appeal-mandate',{s1:sentenceOpinion.doc.documentNumber,s2:'Set aside the sentence and resentence under the same verdict.',s3:'Reversed and returned for resentencing.'});
  const reopened=(await getDoc(doc(owner.db,'cases',sentenceCase))).data();
@@ -180,6 +193,7 @@ try{
  await assert.rejects(other.call('applyIssuedSentenceMandate',{caseId:sentenceAppeal.caseId,confirm:true}));
  const replacement=await issueIn(sentenceCase,'sentencing','demo-replacement-sentence',specialSections('Life imprisonment (without parole)',sentenceMandate.doc.documentNumber));
  assert.match(replacement.doc.body,/Life imprisonment \(without parole\)/);
+ assert.equal(replacement.result.capitalAppeal,undefined);
  assert.equal((await getDoc(doc(owner.db,'cases',sentenceCase))).data().awaitingSentencing,false);
  await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Replacement sentence issued',closingDecisionId:replacement.id});
 
@@ -248,5 +262,23 @@ try{
  assert.equal((await getDoc(doc(owner.db,'caseDocuments',lower.mandateId))).data().supersededById,supremeMandate.id);
  assert.equal((await getDoc(doc(owner.db,'precedents',appeal.caseId))).data().authorityStatus,'Overruled');
  assert.equal((await getDoc(doc(owner.db,'cases',appeal.caseId))).data().status,'Closed');
- console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, cascading higher-court mandate and Firestore client-write denial.');
+ // Reproduce a pre-update issued capital record in this disposable emulator only.
+ const historical=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Historical capital demo',summary:'Fictional historical case without mandatory review.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
+ const historicalVerdict=await issueIn(historical,'criminal-verdict','demo-historical-capital-verdict',{s1:'Count 1: fictional charge',s3:'Count 1 | Fictional charge | Guilty'},'Guilty');
+ const historicalSections={...capSections,s1:capSections.s1.replace(sentenceVerdict.doc.documentNumber,historicalVerdict.doc.documentNumber)};
+ const historicalDraft=await owner.call('createFormalDocument',{...make(templateFor('sentencing')),caseId:historical,templateId:'sentencing',requestId:'demo-historical-capital-order',sections:historicalSections});
+ await owner.call('transitionFormalDocument',{id:historicalDraft.id,version:1,action:'sign',confirm:true});
+ // Simulate issuance by the older software. Admin writes are strictly demo-only.
+ const adminDb=require('firebase-admin/firestore').getFirestore(adminApp);
+ const historicalRef=adminDb.doc('caseDocuments/'+historicalDraft.id),signedHistorical=(await historicalRef.get()).data();
+ const historicalDay=signedHistorical.signature.date;
+ await historicalRef.update({state:'Issued',version:3,filedDate:historicalDay,updatedDate:historicalDay});
+ await adminDb.doc('cases/'+historical).update({status:'Closed',awaitingSentencing:false,closedDate:historicalDay,closingDecisionId:historicalDraft.id,closingDecisionNumber:signedHistorical.documentNumber});
+ const beforeHistorical=(await historicalRef.get()).data();
+ const recovered=await owner.call('recoverCapitalAppeal',{caseId:historical,decisionId:historicalDraft.id});
+ assert.equal(recovered.created,true);assert.equal((await getDoc(doc(owner.db,'appeals',recovered.caseId))).data().registrationMode,'Recovered issued sentence');
+ assert.equal((await getDoc(doc(owner.db,'cases',historical))).data().status,'Closed');
+ assert.deepEqual((await historicalRef.get()).data(),beforeHistorical);
+ assert.deepEqual(await owner.call('recoverCapitalAppeal',{caseId:historical,decisionId:historicalDraft.id}),{caseId:recovered.caseId,created:false});
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, automatic and recovered mandatory capital review, cascading higher-court mandate and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}
