@@ -39,7 +39,7 @@ const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
 export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
-export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate}=appellate;
+export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
@@ -111,6 +111,8 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
   // Close only after all outstanding docket items have been resolved.
   let closure=null;
   if(data.status==='Closed'){
+    if(c.hierarchyPending)throw new HttpsError('failed-precondition','The higher appellate review is still pending.');
+    if(c.hierarchyEffect?.docketId){const hearing=await tx.get(db.doc('hearings/'+c.hierarchyEffect.docketId));if(!hearing.exists||hearing.data().state!=='Concluded')throw new HttpsError('failed-precondition','Complete the new trial ordered by the higher court before closing the case.');}
     const directed=activeAppellateVerdict(c);
     if(directed?.sentencingRequired&&!directed.sentencingId)throw new HttpsError('failed-precondition','Issue the required sentence for the appellate-directed verdict before closing this case.');
     if(c.appealId&&!c.remandFromId)throw new HttpsError('failed-precondition','Registered appeals close through issuance of a mandate.');
@@ -276,6 +278,9 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     const directed=activeAppellateVerdict(c);
     input(()=>validateAppellateSentencing(d,c));
     if(TRIAL_ENDING_TEMPLATES.includes(t.id)){
+      if(c.hierarchyPending)throw new HttpsError('failed-precondition','The higher appellate review is still pending.');
+      if(c.hierarchyEffect?.docketId){const hearing=await tx.get(db.doc('hearings/'+c.hierarchyEffect.docketId));if(!hearing.exists||hearing.data().state!=='Concluded')throw new HttpsError('failed-precondition','Conclude the new trial ordered by the higher court before entering a final decision.');}
+      if(c.hierarchyEffect&&c.hierarchyEffect.mandateId===c.remandMandateId&&!(d.sections?.s1||'').includes(c.hierarchyEffect.mandateNumber))throw new HttpsError('failed-precondition','Identify the controlling hierarchy mandate '+c.hierarchyEffect.mandateNumber+' in the first section.');
       const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
       input(()=>validateTrialInstrument(d,c,records.docs.map(x=>({...x.data(),id:x.id}))));
     }
