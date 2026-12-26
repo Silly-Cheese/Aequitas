@@ -7,6 +7,7 @@ import {getAuth,connectAuthEmulator,signInWithEmailAndPassword} from 'firebase/a
 import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocs,collection,setDoc,query,where} from 'firebase/firestore';
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 import {opinionSections} from '../functions/src/appellateReview.js';
+import {hierarchyScope,hierarchyText} from '../functions/src/hierarchyPlan.js';
 import {templateFor} from '../functions/src/paperwork.js';
 import {verdictDirectiveText,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 const projectId='demo-aequitas';
@@ -214,5 +215,28 @@ try{
   await owner.call('updateCaseStatus',{caseId:trialCase,status:'Closed',reason:'Appellate-directed sentence issued.',closingDecisionId:sentence.id});
   assert.equal((await getDoc(doc(owner.db,'cases',trialCase))).data().status,'Closed');
  }
- console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing and Firestore client-write denial.');
+ // Further appeal of the issued intermediate opinion; make its effect reach the closed trial file.
+ const lower=(await getDoc(doc(owner.db,'appeals',appeal.caseId))).data();
+ const supreme=(await owner.call('fileAppeal',{caseId:appeal.caseId,decisionId:lower.opinionId,side:'partyA',issues:'Review the intermediate disposition.',standard:'De novo',relief:'Return the original case for a new determination.'})).caseId;
+ await owner.call('generateAppellateBrief',{caseId:supreme});await owner.call('generateAppellateBrief',{caseId:supreme});
+ await owner.call('submitAppeal',{caseId:supreme,note:'Submitted on the certified record.'});
+ await owner.call('recordPanelVotes',{caseId:supreme,votes:['Reversed','Reversed','Reversed']});
+ const supremeOpinion=await issueIn(supreme,'appellate-opinion','demo-hierarchy-supreme-opinion',{s5:'Reverse the intermediate result and return the original case for a new determination.'},'Reversed');
+ await owner.call('designatePublication',{caseId:supreme,publication:'Unpublished'});
+ const live=await getDocs(query(collection(owner.db,'caseDocuments'),where('caseId','==',caseId)));
+ const direction={caseId:supreme,rootCaseId:caseId,intermediateCaseId:appeal.caseId,effect:'Reopen for new determination',details:'The Supreme Court directs a new determination in the original case.',scope:hierarchyScope(live.docs.map(s=>({...s.data(),id:s.id})),caseId),confirm:true};
+ await assert.rejects(other.call('configureHierarchyDirection',direction));
+ await owner.call('configureHierarchyDirection',direction);
+ const configured=(await getDoc(doc(owner.db,'appeals',supreme))).data().hierarchyDirective;
+ const supremeMandate=await issueIn(supreme,'appellate-mandate','demo-hierarchy-supreme-mandate',{s1:supremeOpinion.doc.documentNumber,s2:'Return original file.',s3:hierarchyText(configured)});
+ const originalCase=(await getDoc(doc(owner.db,'cases',caseId))).data();
+ const effect=(await getDoc(doc(owner.db,'appeals',supreme))).data().hierarchyImplementation;
+ assert.equal(originalCase.status,'Under advisement');assert.equal(originalCase.remandMandateId,supremeMandate.id);
+ assert.equal(effect.rootCaseId,caseId);assert.ok(effect.transmissionId);
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',amendment.id))).data().supersededById,supremeMandate.id);
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',lower.opinionId))).data().supersededById,supremeMandate.id);
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',lower.mandateId))).data().supersededById,supremeMandate.id);
+ assert.equal((await getDoc(doc(owner.db,'precedents',appeal.caseId))).data().authorityStatus,'Overruled');
+ assert.equal((await getDoc(doc(owner.db,'cases',appeal.caseId))).data().status,'Closed');
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, cascading higher-court mandate and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}
