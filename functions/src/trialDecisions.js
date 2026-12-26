@@ -88,6 +88,11 @@ export function controllingCustody(kinds){
 }
 export const sentenceDispositionLine=(label,kind)=>label+' — '+kind;
 export const controllingCustodyLine=kind=>'Controlling custodial disposition: '+kind+'.';
+// Detect express operative capital sentencing, not a mere mention of capital punishment.
+export const isCapitalSentence=d=>d?.templateId==='sentencing'&&(
+ (d.sections?.s3||'').split('\n').some(line=>line.trim()==='Sentence type: Death penalty')||
+ (d.sections?.s5||'').split('\n').some(line=>line.trim()===controllingCustodyLine('Death penalty'))
+);
 
 // Newly structured sentencing orders are checked against the actual conviction record
 // at signature and again on issuance. Legacy free-form sentences remain supported.
