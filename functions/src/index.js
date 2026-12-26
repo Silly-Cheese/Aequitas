@@ -5,7 +5,7 @@ import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
 import {createAdministrationService,eligibleClosingInstrument} from './administrationService.js';
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
-import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,TRIAL_ENDING_TEMPLATES} from './trialDecisions.js';
+import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,TRIAL_ENDING_TEMPLATES,isCapitalSentence} from './trialDecisions.js';
 import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
@@ -39,7 +39,7 @@ const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
 export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
-export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate}=appellate;
+export const {fileAppeal,recoverCapitalAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
@@ -123,6 +123,8 @@ export const updateCaseStatus = signed(async(data,uid)=>db.runTransaction(async 
     const selected=identifier(data.closingDecisionId),instrument=records.docs.find(d=>d.id===selected);
     if(!instrument||!eligibleClosingInstrument(instrument.data(),c,caseId))throw new HttpsError('failed-precondition','Select an issued current concluding instrument. A guilty verdict alone is not a final sentencing order.');
     input(()=>validateTrialClosure(c,records.docs.map(x=>({...x.data(),id:x.id})),selected));
+    const capital=records.docs.find(x=>{const d=x.data();return d.state==='Issued'&&!d.supersededById&&isCapitalSentence(d);});
+    if(capital)await requireCapitalReviewMandate(tx,caseId,capital.id);
     const closing=instrument.data();
     if(c.remandMandateId){
       const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));
@@ -259,6 +261,10 @@ export const saveFormalDraft=signed(async(data,uid)=>db.runTransaction(async tx=
   audit(tx,uid,cfg.simulationDate,'Draft revised',d.documentNumber+' · Revision '+updated.revision,d.caseId);
   return {id,version:updated.version};
 }));
+async function requireCapitalReviewMandate(tx,caseId,decisionId){
+  const q=await tx.get(db.collection('appeals').where('sourceDecisionId','==',decisionId));
+  if(!q.docs.some(a=>a.data().sourceCaseId===caseId&&a.data().stage==='Mandate issued'))throw new HttpsError('failed-precondition','Complete the mandatory capital appeal and issue its mandate before closing the trial matter or amending the capital sentence.');
+}
 export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(async tx=>{
   const id=identifier(data.id),ref=db.doc('caseDocuments/'+id);
   const [owner,config,ds]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(ref)]);
@@ -274,7 +280,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     if(data.confirm!==true)throw new HttpsError('invalid-argument','Confirm the saved document before proceeding.');
     input(()=>validateDraft(d,t,c,true));
     input(()=>verifyRelation(t,d.caseId,related,d.relatedDocumentId,true));
-    if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
+    if(d.supersedesId){checkAmendment(previous,d.caseId,t,d.authorRole);if(isCapitalSentence(previous))await requireCapitalReviewMandate(tx,d.caseId,d.supersedesId);}
     const directed=activeAppellateVerdict(c);
     input(()=>validateAppellateSentencing(d,c));
     if(TRIAL_ENDING_TEMPLATES.includes(t.id)){
@@ -312,7 +318,8 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   }
   const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
   const next={...d,version:d.version+1,updatedDate:day};
-  let label='',mandateEffect=null;
+  const capitalRegistration=action==='publish'&&isCapitalSentence(d)?await appellate.prepareCapitalAppeal(tx,{...next,state:'Issued',filedDate:day},c,cfg,{prospective:true}):null;
+  let label='',mandateEffect=null,capitalAppeal=null;
   switch(action){
     case 'sign':
       if(!isJudicial(t))throw new HttpsError('failed-precondition','Only a judicial instrument is signed by the judge.');
@@ -338,6 +345,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       }
       if(next.state==='Issued')litigation.afterDecision(tx,next,day);
       mandateEffect=appellate.applyPublication(tx,next,c,cfg,uid,appellatePublication)||null;
+      if(capitalRegistration)capitalAppeal=appellate.applyRegistration(tx,capitalRegistration,cfg,uid);
       const directed=activeAppellateVerdict(c);
       if(t.id==='sentencing'&&directed){
         tx.update(caseRef,{awaitingSentencing:false,appellateVerdict:{...directed,sentencingId:id,sentencingNumber:next.documentNumber,sentencingDate:day}});
@@ -361,5 +369,5 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   }
   saveRecord(tx,ref,next,label,day,cfg.judgeName,reason);
   audit(tx,uid,day,label,next.documentNumber+' · '+next.title+(reason?' · '+reason:''),d.caseId);
-  return {id,version:next.version,state:next.state,...(mandateEffect?{mandateEffect}:{})};
+  return {id,version:next.version,state:next.state,...(mandateEffect?{mandateEffect}:{}),...(capitalAppeal?{capitalAppeal}:{})};
 }));
