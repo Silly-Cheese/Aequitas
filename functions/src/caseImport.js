@@ -10,7 +10,7 @@ export const IMPORT_TEMPLATES=TEMPLATES.filter(t=>['Party filing','Motion'].incl
 const clean=(v)=>v.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
 const fail=(s)=>{throw Error(s)};
 function content(raw){if(typeof raw!=='string'||!raw.trim()||raw.length>MAX_IMPORT_CHARS)fail('Choose a nonempty packet of at most 300,000 characters.');return clean(raw);}
-function validateFields(row){const allowed=FIELDS[row.record];if(!allowed)fail('Unknown record type: '+row.record+'.');for(const k of Object.keys(row.fields))if(!allowed.includes(k))fail('Unknown field '+k+' for ['+row.record+'].');return row;}
+function validateFields(row){const allowed=Object.hasOwn(FIELDS,row.record)?FIELDS[row.record]:null;if(!allowed)fail(row.location+': Unknown record type: '+row.record+'.');for(const k of Object.keys(row.fields))if(!allowed.includes(k))fail(row.location+': Unknown field '+k+' for ['+row.record+'].');return row;}
 function stripFence(s){const m=s.trim().match(/^```(?:txt|text|csv)?\s*\n([\s\S]*)\n```$/i);return m?m[1]:s;}
 export function parseTextPacket(raw){
  const rows=[];let row=null,field=null;
@@ -25,23 +25,54 @@ export function parseTextPacket(raw){
  }
  return rows.map(validateFields);
 }
-// RFC 4180-style quoted cells, including embedded newlines, doubled quotes and commas.
+// File inputs may come from ChatGPT, Excel or another spreadsheet editor.
+export function decodePacketFile(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length>MAX_IMPORT_CHARS*4+4)fail('Choose a packet file within the size limit.');
+ let text;
+ if(bytes[0]===255&&bytes[1]===254)text=new TextDecoder('utf-16le',{fatal:true}).decode(bytes.subarray(2));
+ else if(bytes[0]===254&&bytes[1]===255)text=new TextDecoder('utf-16be',{fatal:true}).decode(bytes.subarray(2));
+ else{try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1252').decode(bytes)}}
+ if(text.includes('\0'))fail('This does not appear to be a text or CSV file.');
+ return content(text);
+}
+function csvInput(raw){
+ let s=stripFence(content(raw)).trimStart(),delimiter;
+ const marker=s.match(/^sep=([,;\t])(?:\n|$)/i);
+ if(marker){delimiter=marker[1];s=s.slice(marker[0].length);}
+ if(!delimiter){
+  const header=s.split('\n',1)[0];
+  // Supported headers consist only of field names; choose the separator from the header, not the narrative.
+  delimiter=[',',';','\t'].sort((a,b)=>header.split(b).length-header.split(a).length)[0];
+ }
+ return {s,delimiter};
+}
+export function detectPacketFormat(raw,filename=''){
+ const s=stripFence(content(raw)).trimStart();
+ if(/\.(csv|tsv)$/i.test(filename))return 'csv';
+ const {s:csv,delimiter}=csvInput(raw);
+ if(csv.split('\n',1)[0].split(delimiter).some(h=>h.trim().replace(/^"|"$/g,'').toLowerCase()==='record'))return 'csv';
+ if(/^(?:AEQUITAS CASE PACKET 1|\[case\])/i.test(s))return 'txt';
+ return 'narrative';
+}
+// Delimited text with quoted cells, embedded newlines and escaped quotes.
 function csvRows(raw){
- const s=stripFence(content(raw));let rows=[],row=[],cell='',quoted=false,closed=false;
+ const {s,delimiter}=csvInput(raw);let rows=[],row=[],cell='',quoted=false,closed=false;
  function pushCell(){row.push(cell);cell='';closed=false;}
  function pushRow(){pushCell();if(row.some(x=>x.trim()))rows.push(row);row=[];if(rows.length>MAX_IMPORT_ROWS+2)fail('A packet may contain at most 60 related items.');}
  for(let i=0;i<s.length;i++){
   const ch=s[i];if(quoted){if(ch==='"'){if(s[i+1]==='"'){cell+='"';i++;}else{quoted=false;closed=true;}}else cell+=ch;continue;}
-  if(ch===','){pushCell();continue;}if(ch==='\n'){pushRow();continue;}
-  if(closed)fail('Unexpected character after a quoted CSV cell.');
-  if(ch==='"'){if(cell)fail('CSV quote must start a cell.');quoted=true;continue;}cell+=ch;
+  if(ch===delimiter){pushCell();continue;}if(ch==='\n'){pushRow();continue;}
+  if(closed){if(ch===' '||ch==='\t')continue;fail('Unexpected character after a quoted CSV cell.');}
+  if(ch==='"'){if(cell.trim())fail('CSV quote must start a cell.');cell='';quoted=true;continue;}cell+=ch;
  }
  if(quoted)fail('CSV has an unclosed quoted cell.');if(cell||row.length||closed)pushRow();return rows;
 }
 export function parseCsvPacket(raw){
- const [header,...rows]=csvRows(raw);if(!header)fail('CSV is empty.');const columns=header.map(h=>h.trim());
+ const [header,...rows]=csvRows(raw);if(!header)fail('CSV is empty.');
+ const names=new Map(['record',...Object.values(FIELDS).flat()].map(k=>[k.toLowerCase(),k]));
+ const columns=header.map(h=>names.get(h.trim().toLowerCase())||h.trim());
  if(!columns.includes('record')||new Set(columns).size!==columns.length)fail('CSV needs a unique record column and unique field headers.');
- const allowed=new Set(['record',...Object.values(FIELDS).flat()]);if(columns.some(h=>!allowed.has(h)))fail('CSV has an unknown or blank column. Download the starter CSV for supported fields.');
+ const allowed=new Set(names.values());if(columns.some(h=>!allowed.has(h)))fail('CSV has an unknown or blank column. Download the starter CSV for supported fields.');
  return rows.map((values,i)=>{
   if(values.length!==columns.length)fail('CSV row '+(i+2)+' has the wrong number of cells.');
   const fields=Object.create(null);let record='';for(let j=0;j<columns.length;j++){const v=values[j].trim(),k=columns[j];if(k==='record')record=v.toLowerCase();else if(v)fields[k]=v;}
@@ -66,6 +97,21 @@ export function prepareCaseImport(data,day,sequence=1){
  const f=rows[0].fields,type=f.type;if(!['Criminal','Civil','Family','Probate','Municipal'].includes(type))fail('Case type must be Criminal, Civil, Family, Probate or Municipal. Register appeals through the Appeals workspace.');
  const c=makeCase({type,courtId:f.courtId||(type==='Municipal'?'municipal':'district'),title:f.title,summary:f.summary,partyA:f.partyA,partyB:f.partyB,priority:f.priority||'Standard'},day,sequence);
  const items=[],filings=new Map();
+ if(data.schedulePolicy!==undefined&&!['strict','shift-past'].includes(data.schedulePolicy))fail('Choose a valid calendar import setting.');
+ let scheduleAdjustment=null;
+ if(data.schedulePolicy==='shift-past'){
+  const dates=rows.filter(r=>['hearing','deadline'].includes(r.record)).map(r=>{try{return dateOnly(r.fields.date)}catch(e){fail(r.location+': '+e.message);}}).sort();
+  if(dates.length&&dates[0]<day){
+   const days=(Date.parse(day+'T00:00:00Z')-Date.parse(dates[0]+'T00:00:00Z'))/86400000;
+   scheduleAdjustment={days,originalFirstDate:dates[0],adjustedFirstDate:day,affectedCount:dates.length};
+  }
+ }
+ function scheduledDate(v){
+  const originalDate=dateOnly(v);
+  if(!scheduleAdjustment)return {date:future(originalDate,day)};
+  const date=dateOnly(new Date(Date.parse(originalDate+'T00:00:00Z')+scheduleAdjustment.days*86400000).toISOString().slice(0,10));
+  return {date:future(date,day),originalDate};
+ }
  for(const [i,row] of rows.slice(1).entries()){
   try{
    const f=row.fields,r=row.record;let item;
@@ -75,9 +121,9 @@ export function prepareCaseImport(data,day,sequence=1){
    if(r==='witness')item={record:r,name:field(f,'name',100),role:field(f,'role',180),statement:field(f,'statement',8000),limitation:field(f,'limitation',3000),side:side(f.side,true)};
    if(r==='hearing'){
     if(!PROCEEDING_KINDS.includes(f.kind))fail('Choose a valid proceeding kind.');if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(f.time))fail('Use a 24-hour time HH:MM.');
-    item={record:r,title:field(f,'title',180),kind:f.kind,date:future(f.date,day),time:f.time};
+    item={record:r,title:field(f,'title',180),kind:f.kind,...scheduledDate(f.date),time:f.time};
    }
-   if(r==='deadline')item={record:r,title:field(f,'title',180),date:future(f.date,day),side:side(f.side,true)};
+   if(r==='deadline')item={record:r,title:field(f,'title',180),...scheduledDate(f.date),side:side(f.side,true)};
    if(r==='filing'||r==='motion'){
     const t=templateFor(f.template||(r==='motion'?'motion-general':''));
     if(!t||!IMPORT_TEMPLATES.includes(t)||(r==='motion'&&t.category!=='Motion'))fail('Choose an eligible party-filing or motion template. Judicial instruments and appeals must use their normal workflow.');
@@ -94,5 +140,5 @@ export function prepareCaseImport(data,day,sequence=1){
   const related=item.related?filings.get(item.related):null;
   try{verifyRelation(templateFor(item.templateId),c.number,related?{caseId:c.number,category:related.category,state:'Filed',motionStatus:'Pending'}:null,item.related,true);}catch(e){fail('Filing '+item.key+': '+e.message);}
  }
- return {case:c,items};
+ return {case:c,items,scheduleAdjustment};
 }
