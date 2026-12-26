@@ -2,7 +2,7 @@ import {useState,type FormEvent} from 'react';
 import {Gavel,FileText,Scale,BookOpen,Plus,Trash2,ArrowRight,CheckCircle2,AlertCircle} from 'lucide-react';
 import {activeAppellateVerdict,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 import {decisionTemplate,penalCase,trialState,verdictCounts,referencesVerdict,sentenceTotals,dismissalGrounds,dismissalDispositions,TRIAL_ENDING_TEMPLATES} from '../functions/src/trialDecisions.js';
-import {DismissalMandateActions} from './appellate';
+import {DismissalMandateActions,HierarchyCasePanel} from './appellate';
 import {VERDICT_CHANGE_OUTCOMES} from '../functions/src/verdictMandate.js';
 import type {AppealRecord,CaseRecord,DocumentRecord,Evidence,Hearing,Witness} from './types';
 import {niceDate} from './types';
@@ -53,14 +53,19 @@ export function TrialDesk({c,docs,evidence,witnesses,hearings,appeals,open,openC
  const [mode,setMode]=useState<'determination'|'dismissal'>('determination');
  const caseDocs=docs.filter(d=>d.caseId===c.id),profile=profiles[c.type],state=trialState(c,caseDocs),directed=activeAppellateVerdict(c);
  if(!profile)return null;
- const tid=decisionTemplate(c)!,finals=caseDocs.filter(d=>d.state==='Issued'&&!d.supersededById&&[tid,'judgment','case-dismissal',...(c.type==='Family'||c.type==='Probate'?['civil-verdict']:[])].includes(d.templateId||'')),verdict=state.verdict,existingVerdict=draftFor(caseDocs,tid),existingSentence=verdict&&caseDocs.find(d=>d.templateId==='sentencing'&&['Draft','Signed'].includes(d.state||'')&&!d.supersededById&&referencesVerdict(d,verdict)&&(!directed||d.sections?.s1?.includes(directed.mandateNumber))&&(!c.sentenceRemand||c.remandMandateId!==c.sentenceRemand.mandateId||d.sections?.s1?.includes(c.sentenceRemand.mandateNumber))),concluded=hearings.filter(h=>h.caseId===c.id&&h.state==='Concluded'),openHearings=hearings.some(h=>h.caseId===c.id&&h.state!=='Concluded');
- const canDecide=c.status!=='Closed'&&!openHearings&&!state.conflict;
- const dismissal=finals.find(d=>d.templateId==='case-dismissal'),dismissalDraft=draftFor(caseDocs,'case-dismissal'),canDismiss=canDecide&&!directed&&!caseDocs.some(d=>d.state==='Issued'&&!d.supersededById&&TRIAL_ENDING_TEMPLATES.includes(d.templateId||''))&&!(c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId);
- const dismissalAppeal=dismissal&&appeals.find(a=>a.sourceCaseId===c.id&&a.caseId===c.remandFromId&&a.mandateId===c.remandMandateId&&a.sourceDecisionId===dismissal.id&&a.stage==='Mandate issued'&&VERDICT_CHANGE_OUTCOMES.includes(a.outcome||''));
+ const currentDrafts=c.hierarchyEffect&&c.hierarchyEffect.mandateId===c.remandMandateId?caseDocs.filter(d=>d.sections?.s1?.includes(c.hierarchyEffect!.mandateNumber)):caseDocs;
+ const tid=decisionTemplate(c)!,finals=caseDocs.filter(d=>d.state==='Issued'&&!d.supersededById&&[tid,'judgment','case-dismissal',...(c.type==='Family'||c.type==='Probate'?['civil-verdict']:[])].includes(d.templateId||'')),verdict=state.verdict,existingVerdict=draftFor(currentDrafts,tid),existingSentence=verdict&&caseDocs.find(d=>d.templateId==='sentencing'&&['Draft','Signed'].includes(d.state||'')&&!d.supersededById&&referencesVerdict(d,verdict)&&(!directed||d.sections?.s1?.includes(directed.mandateNumber))&&(!c.sentenceRemand||c.remandMandateId!==c.sentenceRemand.mandateId||d.sections?.s1?.includes(c.sentenceRemand.mandateNumber))),concluded=hearings.filter(h=>h.caseId===c.id&&h.state==='Concluded'),openHearings=hearings.some(h=>h.caseId===c.id&&h.state!=='Concluded');
+ const retrialPending=!!c.hierarchyEffect?.docketId&&!hearings.some(h=>h.id===c.hierarchyEffect?.docketId&&h.state==='Concluded');
+ const canDecide=c.status!=='Closed'&&!openHearings&&!state.conflict&&!c.hierarchyPending&&!retrialPending;
+ const dismissal=finals.find(d=>d.templateId==='case-dismissal'),dismissalDraft=draftFor(currentDrafts,'case-dismissal'),canDismiss=canDecide&&!directed&&!caseDocs.some(d=>d.state==='Issued'&&!d.supersededById&&TRIAL_ENDING_TEMPLATES.includes(d.templateId||''))&&!(c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId);
+ const dismissalAppeal=dismissal&&appeals.find(a=>!a.hierarchyResolution&&!a.higherReview&&a.sourceCaseId===c.id&&a.caseId===c.remandFromId&&a.mandateId===c.remandMandateId&&a.sourceDecisionId===dismissal.id&&a.stage==='Mandate issued'&&VERDICT_CHANGE_OUTCOMES.includes(a.outcome||''));
  const sent=directed?caseDocs.find(d=>d.id===directed.sentencingId):state.sentence;
  return <div className="decision-workspace"><div className="decision-main">
  <section className="decision-hero"><div className="decision-hero-icon"><Gavel size={28}/></div><div><h2>{dismissal||canDismiss&&mode==='dismissal'?'Dismissal ruling':profile.title}</h2><p>{c.title} · {c.number}</p><small>{profile.authority}</small></div></section>
  <div className="decision-steps">{['Review record','Enter determination',...(penalCase(c)?['Sentencing (if convicted)']:['Set relief']),'Case closure'].map((step,i)=><div key={step} className={(i===0||i===1&&finals.length||i===2&&sent||i===3&&c.status==='Closed')?'done':''}><span>{i+1}</span>{step}</div>)}</div>
+ <HierarchyCasePanel c={c} appeals={appeals} docs={docs} open={open} openCase={openCase}/>
+ {retrialPending&&<p className="ap-note">A new trial has been ordered. Complete the scheduled trial in the Courtroom before entering a new decision.</p>}
+ {c.hierarchyPending&&<p className="ap-note">The Court of Appeals must issue a reconsidered mandate before any new final decision.</p>}
  {openHearings&&<p className="ap-note">Conclude the active courtroom session before preparing your decision.</p>}
  {state.conflict&&<p className="alert"><AlertCircle size={17}/> Competing current verdicts or sentences exist. Review the issued documents before taking further action.</p>}
  {finals.length>0&&<section className="panel"><div className="panel-head"><h2>Current decision</h2><span className="badge green">Issued</span></div><div className="panel-body">{finals.map(d=><div className="decision-result" key={d.id}><div><strong>{d.disposition||d.title}</strong><small>{d.title} · {d.documentNumber}</small></div><button className="btn secondary" onClick={()=>open({id:d.id})}>Read record</button></div>)}</div></section>}

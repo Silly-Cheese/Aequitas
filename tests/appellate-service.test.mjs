@@ -8,6 +8,7 @@ import {verdictDirectiveText,dismissalReopenText,validateAppellateSentencing,act
 import {eligibleClosingInstrument} from '../functions/src/administrationService.js';
 import {opinionSections,reviewCurrent} from '../functions/src/appellateReview.js';
 import {trialState,validateTrialInstrument,validateTrialClosure} from '../functions/src/trialDecisions.js';
+import {hierarchyScope,hierarchyText} from '../functions/src/hierarchyPlan.js';
 function fixture(type='Civil',priorDisposition='Not guilty'){
  const db=new MemoryDB(),uid='owner',ownerRef=db.doc('system/owner'),configRef=db.doc('system/config');
  const cfg={judgeName:'Judge Test',simulationDate:'2027-02-01',nextCaseSequence:2,nextDocumentSequence:2,nextPrecedentSequence:1,automationEnabled:true};
@@ -352,4 +353,80 @@ test('affirmed dismissal and later or competing trial decisions cannot be overri
   await assert.rejects(service.applyIssuedDismissalMandate({caseId:id,confirm:true}));
   assert.equal(get('caseDocuments',d.id).supersededById,undefined);
  }
+});
+
+async function hierarchyFixture(type='Civil',outcome='Reversed'){
+ const f=fixture(type),{db,c,d,service,get,publish}=f;
+ // Use a complete original signed trial instrument, suitable for reinstatement.
+ const orig={...d,sections:type==='Civil'?{s1:'Case history',s2:'Certified findings',s3:'Judgment for claimant',s4:'No further costs',s5:'Judgment entered'}:{s1:'Count 1',s2:'Certified findings',s3:'Count 1 | Charge | Not guilty',s4:'Release'},body:'ORIGINAL CERTIFIED TRIAL DECISION'};
+ db.data.set('caseDocuments/'+d.id,orig);
+ const mid=await readyVerdictAppeal(f,'Modified');
+ const lowerMandate=await mid.mandate();
+ const upper=await readyVerdictAppeal({...f,file:()=>service.fileAppeal({caseId:mid.id,decisionId:mid.opinion.id,side:'partyA',issues:'Was the intermediate decision correct?',relief:'Direct relief to the original court.',standard:'De novo'})},outcome);
+ const scope=()=>hierarchyScope(db.records('caseDocuments'),c.number);
+ const payload=(effect,disposition='')=>({caseId:upper.id,rootCaseId:c.number,intermediateCaseId:mid.id,effect,details:'The reviewing court directs this specific fictional disposition.',disposition,scope:scope(),confirm:true});
+ const issue=async()=>publish(upper.id,'appellate-mandate',{sections:{s1:upper.opinion.documentNumber,s2:'Transmit binding direction.',s3:hierarchyText(get('appeals',upper.id).hierarchyDirective)}});
+ return {...f,orig,mid,upper,lowerMandate,payload,issue,scope};
+}
+test('new Supreme Court mandate cascades through the intermediate appeal to order a new trial',async()=>{
+ const f=await hierarchyFixture(),{db,c,d,mid,upper,lowerMandate,service,get,payload,issue,publish}=f;
+ await assert.rejects(publish(upper.id,'appellate-mandate',{sections:{s1:upper.opinion.documentNumber,s3:'No structured direction.'}}),/hierarchy direction/);
+ const p=payload('Reopen for new trial');
+ await assert.rejects(service.configureHierarchyDirection({...p,scope:[]}),/current trial decisions changed/);
+ await assert.rejects(async()=>service.configureHierarchyDirection(p,'stranger'));
+ await service.configureHierarchyDirection(p);
+ const m=await issue(),root=get('cases',c.number),effect=get('appeals',upper.id).hierarchyImplementation;
+ assert.equal(root.status,'Hearing scheduled');assert.equal(root.remandMandateId,m.id);assert.equal(root.hierarchyEffect.docketId,effect.docketId);
+ assert.equal(get('dockets',effect.docketId).kind,'Trial');assert.equal(get('caseDocuments',d.id).supersededById,m.id);
+ assert.equal(get('caseDocuments',mid.opinion.id).supersededById,m.id);assert.equal(get('caseDocuments',lowerMandate.id).supersededById,m.id);
+ assert.equal(get('cases',mid.id).status,'Closed');assert.equal(get('caseDocuments',effect.transmissionId).appellateMandateId,m.id);
+ assert.equal(get('caseDocuments',d.id).body,f.orig.body);assert.equal(get('appeals',mid.id).hierarchyResolution.caseId,upper.id);
+});
+test('already issued higher mandate repairs closed originating case once, preserving signed original and mandate',async()=>{
+ const f=await hierarchyFixture(),{db,c,d,mid,upper,service,get,payload}=f,p=payload('Reinstate original decision');
+ // Reproduce persisted v1 higher-court mandate, where only the intermediate case reopened.
+ const m={id:'legacy-upper-mandate',caseId:upper.id,templateId:'appellate-mandate',documentNumber:'DOC-LEGACY',state:'Issued',version:3,revision:1,signature:{name:'Chief Justice',date:'2027-02-01',revision:1},sections:{s1:upper.opinion.documentNumber,s3:'Reinstate original decision.'},body:'Original signed mandate'};
+ db.data.set('caseDocuments/'+m.id,m);
+ db.data.set('appeals/'+upper.id,{...get('appeals',upper.id),stage:'Mandate issued',mandateId:m.id,mandateNumber:m.documentNumber});
+ db.data.set('cases/'+mid.id,{...get('cases',mid.id),status:'Under advisement',remandFromId:upper.id,remandMandateId:m.id});
+ db.data.set('cases/'+c.number,{...get('cases',c.number),status:'Closed'});
+ const r=await service.applyIssuedHierarchyMandate(p);
+ assert.deepEqual(await service.applyIssuedHierarchyMandate(p),r);
+ assert.equal(get('caseDocuments',d.id).body,f.orig.body);assert.equal(get('caseDocuments',r.decisionId).restoredFromId,d.id);
+ assert.match(get('caseDocuments',r.decisionId).body,/DOC-LEGACY/);assert.deepEqual(get('caseDocuments',m.id),m);
+ assert.equal(get('cases',c.number).status,'Under advisement');
+});
+test('Supreme Court binding guilty verdict immediately opens the original trial case for sentencing',async()=>{
+ const f=await hierarchyFixture('Criminal'),{c,d,service,get,payload,issue,upper}=f;
+ await service.configureHierarchyDirection(payload('Enter directed verdict','Guilty'));const m=await issue();
+ const root=get('cases',c.number),effect=get('appeals',upper.id).hierarchyImplementation,verdict=get('caseDocuments',effect.decisionId);
+ assert.equal(root.awaitingSentencing,true);assert.equal(root.appellateVerdict.verdictId,effect.decisionId);assert.equal(verdict.disposition,'Guilty');assert.equal(root.remandMandateId,m.id);
+ assert.equal(get('caseDocuments',d.id).supersededById,effect.decisionId);
+ assert.equal(trialState(root,[{...verdict,id:effect.decisionId}]).needsSentence,true);
+});
+test('intermediate appellate reconsideration preserves old review cycle, then transmits new binding decision',async()=>{
+ const f=await hierarchyFixture(),{db,c,d,mid,upper,service,get,payload,issue,publish,scope}=f;
+ await service.configureHierarchyDirection(payload('Return to Court of Appeals'));const m=await issue();
+ let lower=get('appeals',mid.id);assert.equal(lower.stage,'Submitted');assert.equal(lower.reviewCycle,1);assert.equal(lower.priorReviewCycles[0].opinionId,mid.opinion.id);
+ assert.equal(get('cases',c.number).hierarchyPending.mandateId,m.id);assert.equal(get('caseDocuments',d.id).supersededById,undefined);
+ await service.recordPanelVotes({caseId:mid.id,votes:['Modified','Modified','Modified']});
+ const newOpinion=await publish(mid.id,'appellate-opinion',{id:'second-intermediate-opinion',disposition:'Modified',documentNumber:'DOC-CYCLE-OPINION'});
+ await service.designatePublication({caseId:mid.id,publication:'Published',holding:'New fictional holding'});
+ const p={...payload('Enter directed civil determination','For respondent'),caseId:mid.id,scope:scope()};
+ await service.configureHierarchyDirection(p);
+ await publish(mid.id,'appellate-mandate',{id:'second-intermediate-mandate',documentNumber:'DOC-CYCLE-MANDATE',sections:{s1:newOpinion.documentNumber,s3:hierarchyText(get('appeals',mid.id).hierarchyDirective)}});
+ const root=get('cases',c.number),r=get('appeals',mid.id).hierarchyImplementation;
+ assert.equal(root.hierarchyPending,null);assert.equal(root.remandMandateId,'second-intermediate-mandate');
+ assert.equal(get('caseDocuments',r.decisionId).disposition,'For respondent');assert.equal(get('cases',mid.id).status,'Closed');
+ assert.ok(db.records('precedents').some(p=>p.opinionId===newOpinion.id));
+});
+test('hierarchy directions refuse stale current scope and unresolved obligations at issuance',async()=>{
+ const f=await hierarchyFixture(),{db,c,d,service,payload,issue,get,upper}=f;
+ const p=payload('Reopen for new determination');await service.configureHierarchyDirection(p);
+ db.data.set('complianceItems/obligation',{caseId:c.number,orderId:d.id,status:'Open'});
+ await assert.rejects(issue(),/outstanding compliance/);
+ db.data.delete('complianceItems/obligation');
+ db.data.set('caseDocuments/'+d.id,{...get('caseDocuments',d.id),version:4});
+ await assert.rejects(issue(),/current trial decisions changed/);
+ assert.equal(get('appeals',upper.id).stage,'Opinion issued');assert.equal(get('caseDocuments',d.id).supersededById,undefined);
 });

@@ -8,7 +8,7 @@
     "node": "22"
   },
   "scripts": {
-    "check": "node --check src/index.js && node --check src/domain.js && node --check src/paperwork.js && node --check src/legalCodes.js && node --check src/simulation.js && node --check src/litigationService.js && node --check src/appellateService.js && node --check src/administrationService.js && node --check src/verdictMandate.js && node --check src/trialDecisions.js && node --check src/appellateReview.js"
+    "check": "node --check src/index.js && node --check src/domain.js && node --check src/paperwork.js && node --check src/legalCodes.js && node --check src/simulation.js && node --check src/litigationService.js && node --check src/appellateService.js && node --check src/administrationService.js && node --check src/verdictMandate.js && node --check src/trialDecisions.js && node --check src/appellateReview.js && node --check src/hierarchyPlan.js && node --check src/hierarchyService.js"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
