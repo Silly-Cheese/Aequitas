@@ -36,6 +36,7 @@ export function validateTrialInstrument(d,c,docs){
   return;
  }
  if(current.some(x=>x.templateId==='case-dismissal'))throw Error('An issued dismissal controls the case. Reversal through an appellate mandate is required before entering another trial decision.');
+ if(d.templateId==='sentencing')validateSentenceKinds(d,c,docs);
  if(!penalCase(c)||activeAppellateVerdict(c)||!['criminal-verdict','sentencing'].includes(d.templateId))return;
  const s=trialState(c,docs);
  const remand=c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId?c.sentenceRemand:null;
@@ -77,11 +78,53 @@ export function trialVerdictPatch(d,c){
  return null;
 }
 
+// Fictional sentencing choices, ranked only for describing the controlling
+// custodial disposition. Life and capital sentences are never months or infinity.
+export const SENTENCE_KINDS=['Fixed term','Life imprisonment (parole eligible)','Life imprisonment (without parole)','Death penalty'];
+export const SPECIAL_SENTENCE_CONFIRMATION='The Court confirms the selected special sentence is authorized by the fictional case record and its stated findings.';
+export const sentenceKind=term=>SENTENCE_KINDS.includes(term.custodyKind)?term.custodyKind:'Fixed term';
+export function controllingCustody(kinds){
+ return SENTENCE_KINDS[Math.max(0,...kinds.map(k=>SENTENCE_KINDS.indexOf(k)))];
+}
+export const sentenceDispositionLine=(label,kind)=>label+' — '+kind;
+export const controllingCustodyLine=kind=>'Controlling custodial disposition: '+kind+'.';
+
+// Newly structured sentencing orders are checked against the actual conviction record
+// at signature and again on issuance. Legacy free-form sentences remain supported.
+export function validateSentenceKinds(d,c,docs){
+ const sections=d.sections||{},lines=(sections.s3||'').split('\n');
+ const rows=lines.flatMap((line,i)=>line.startsWith('Sentence type:')?[{label:lines[i-1]?.trim(),kind:line.slice('Sentence type:'.length).trim(),start:i}]:[]);
+ if(!rows.length)return;
+ if(rows.some(r=>!r.label||!SENTENCE_KINDS.includes(r.kind))||new Set(rows.map(r=>r.label)).size!==rows.length)throw Error('Review the distinct convicted counts and their selected sentence types.');
+ const specials=rows.filter(r=>r.kind!=='Fixed term');
+ if(specials.length&&(c.type!=='Criminal'||c.courtId!=='district'))throw Error('Life imprisonment and the death penalty are available only in fictional criminal district-court proceedings.');
+ const verdicts=currentRecords(c,docs,'criminal-verdict');
+ const v=verdicts.length===1?verdicts[0]:null;
+ if(!v||!requiresSentencing(v.disposition)||!referencesVerdict(d,v))throw Error('Structured sentencing requires the exact current issued convicted verdict.');
+ const counts=verdictCounts(v);
+ const expected=counts.filter(r=>r.result==='Guilty').map(r=>'Count '+r.number+': '+r.label);
+ if(counts.length&&(rows.length!==expected.length||rows.some(r=>!expected.includes(r.label))))throw Error('Selected sentence types must cover exactly the convicted counts; acquitted counts cannot be sentenced.');
+ const first=(sections.s1||'').split('\n').map(x=>x.trim()),operative=(sections.s5||'').split('\n'),implementation=(sections.s4||'').split('\n');
+ if(rows.some(r=>!first.includes(r.label)||!operative.includes(sentenceDispositionLine(r.label,r.kind))))throw Error('Identify each selected count and its sentence type in the convictions and operative order.');
+ if(!specials.length)return;
+ const kind=controllingCustody(rows.map(r=>r.kind)),controlling=controllingCustodyLine(kind);
+ if(!operative.includes(controlling)||!implementation.includes(controlling))throw Error('State the controlling special custodial disposition in both the implementation and operative sections.');
+ if(!/^Special sentencing authority and findings:[ \t]*\S/m.test(sections.s2||'')||!operative.includes(SPECIAL_SENTENCE_CONFIRMATION))throw Error('Record the fictional authority, specific findings and express confirmation for a life or capital sentence.');
+ for(const [i,r] of rows.entries()){
+  const end=rows[i+1]?.start===undefined?lines.length:rows[i+1].start-1;
+  const block=lines.slice(r.start+1,end).join('\n');
+  if(r.kind===SENTENCE_KINDS[1]&&!/^Parole eligibility and review:[ \t]*\S/m.test(block))throw Error('Specify parole eligibility and review terms for each parole-eligible life sentence.');
+ }
+ if(rows.some(r=>r.kind==='Death penalty')&&!/^Capital review directions:[ \t]*\S/m.test(sections.s4||''))throw Error('Record capital-case review directions before signing this fictional sentence.');
+}
+
 // The game's calculator does not recommend penalties or apply real-world law.
 export function sentenceTotals(terms,mode,credit,municipal=false){
  const num=x=>Math.max(0,Number.isFinite(Number(x))?Number(x):0);
- const duration=k=>municipal?0:mode==='Concurrent'?Math.max(0,...terms.map(t=>num(t[k]))):terms.reduce((sum,t)=>sum+num(t[k]),0);
+ const kind=municipal?'Fixed term':controllingCustody(terms.map(sentenceKind));
+ const finite=terms.filter(t=>sentenceKind(t)==='Fixed term');
+ const duration=k=>municipal?0:mode==='Concurrent'?Math.max(0,...finite.map(t=>num(t[k]))):finite.reduce((sum,t)=>sum+num(t[k]),0);
  const money=k=>terms.reduce((sum,t)=>sum+Math.round(num(t[k])*100),0)/100;
- const custody=duration('custody'),creditApplied=Math.min(custody,num(credit));
- return {custody,supervision:duration('supervision'),credit:creditApplied,remaining:custody-creditApplied,fine:money('fine'),restitution:money('restitution')};
+ const fixedCustody=duration('custody'),creditApplied=Math.min(fixedCustody,num(credit)),fixedRemaining=fixedCustody-creditApplied;
+ return {kind,custody:kind==='Fixed term'?fixedCustody:null,supervision:duration('supervision'),credit:creditApplied,remaining:kind==='Fixed term'?fixedRemaining:null,fixedCustody,fixedRemaining,fine:money('fine'),restitution:money('restitution')};
 }
