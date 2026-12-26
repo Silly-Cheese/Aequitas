@@ -2,7 +2,7 @@ import {HttpsError} from 'firebase-functions/v2/https';
 import {bounded,dateOnly} from './domain.js';
 import {activeAppellateVerdict} from './verdictMandate.js';
 
-export const closingTypes=['judgment','sentencing','civil-verdict','family-determination','probate-determination','case-closure-order','remand-order'];
+export const closingTypes=['judgment','case-dismissal','sentencing','civil-verdict','family-determination','probate-determination','case-closure-order','remand-order'];
 export function eligibleClosingInstrument(d,c,id){
  if(!d||d.caseId!==id||d.state!=='Issued'||d.supersededById||!Number.isInteger(d.version))return false;
  const directed=activeAppellateVerdict(c);
@@ -11,7 +11,8 @@ export function eligibleClosingInstrument(d,c,id){
   return d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'&&d.documentNumber===directed.verdictNumber;
  }
  if(c.remandFromId){
-  if(!['judgment','sentencing','case-closure-order','remand-order','civil-verdict','family-determination','probate-determination'].includes(d.templateId))return false;
+  if(d.templateId==='criminal-verdict')return d.disposition==='Not guilty';
+  if(!['judgment','case-dismissal','sentencing','case-closure-order','remand-order','civil-verdict','family-determination','probate-determination'].includes(d.templateId))return false;
   return d.templateId!=='remand-order'||d.disposition==='Proceedings concluded';
  }
  return closingTypes.filter(t=>t!=='remand-order').includes(d.templateId)||d.templateId==='criminal-verdict'&&d.disposition==='Not guilty';

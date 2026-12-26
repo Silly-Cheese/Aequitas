@@ -8,7 +8,7 @@ const join=(...parts)=>parts.filter(Boolean).join('\n\n');
 const ref=d=>[d.documentNumber,d.title].filter(Boolean).join(' · ');
 const date=d=>d.filedDate||d.date;
 const usable=(d,c,excludeId)=>d.caseId===c.id&&d.id!==excludeId&&!d.sealed&&!d.supersededById&&d.category!=='Chambers note'&&d.type!=='Chambers note'&&['Filed','Issued'].includes(d.state);
-const legalLabels=new Set(['Conclusions of law','Legal grounds','Grounds and authorities','Supporting authority','Applicable provisions','Statutory grounds','Legal basis','Record and authorities','Research and considerations','Grounds for reconsideration','Claims and legal grounds','Legal argument','Findings and legal grounds','Findings and conclusions','Basis for closure','Standard of review','Legal analysis']);
+const legalLabels=new Set(['Conclusions of law','Legal grounds','Grounds for dismissal','Grounds and authorities','Supporting authority','Applicable provisions','Statutory grounds','Legal basis','Record and authorities','Research and considerations','Grounds for reconsideration','Claims and legal grounds','Legal argument','Findings and legal grounds','Findings and conclusions','Basis for closure','Standard of review','Legal analysis']);
 const findingLabels=new Set(['Findings of fact','Findings','Findings or reasons','Findings and basis','Findings and conclusions','Considerations and findings','Findings and legal grounds','Outstanding issues and findings','Findings on compliance','Findings and relief']);
 const orderLabels=new Set(['Operative order','Operative direction','Operative directions','Operative mandate','Disposition','Disposition and relief','Entry of judgment','Verdict for each count','Liability determination']);
 const judicial=t=>['Judicial order','Judicial ruling','Judicial decision'].includes(t.category);
@@ -43,7 +43,8 @@ function filedSections(records,ids,labels){
   return existing.length?['The filed '+ref(d)+' ('+date(d)+') alleges or asserts the following:\n“'+existing.join('”\n“')+'”']:[];
  }).join('\n\n');
 }
-function directOrder(template,related,disposition){
+function directOrder(template,related,disposition,caseRecord){
+ if(template.id==='case-dismissal'&&['Dismissed with prejudice','Dismissed without prejudice'].includes(disposition))return 'IT IS ORDERED that the entire matter in '+caseRecord.number+' is '+disposition.toLowerCase()+'.';
  if(template.id!=='motion-ruling'||!related||related.category!=='Motion'||related.state!=='Filed'||related.motionStatus!=='Pending')return '';
  if(!['Granted','Denied','Dismissed as moot'].includes(disposition))return '';
  return 'IT IS ORDERED that the motion entitled '+related.title+(related.documentNumber?' ('+related.documentNumber+')':'')+', filed '+date(related)+', is '+disposition.toUpperCase()+'.';
@@ -84,7 +85,7 @@ export function buildAutoFill({template,caseRecord,docs=[],relatedId='',excludeI
    automatic=filedSections(records,['complaint'],['s3']);
    if(automatic)source='Attributed civil complaint';
   }else if(s.label==='Operative order'){
-   automatic=directOrder(template,related,availableOutcome);if(automatic)source='Your chosen ruling';
+   automatic=directOrder(template,related,availableOutcome,caseRecord);if(automatic)source='Your chosen ruling';
   }
   // For the related motion, quote the actual relief requested in procedural history—not as findings.
   if(s.label==='Procedural history'&&related&&automatic){

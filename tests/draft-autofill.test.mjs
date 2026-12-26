@@ -106,3 +106,11 @@ test('auto-fill respects per-section and overall document limits',()=>{
  const tooLong=buildAutoFill({...input,notes:{s2:'a'.repeat(12001)}});
  assert.equal(find(tooLong,'s2').text,'');assert.match(find(tooLong,'s2').reason,/limit/);
 });
+
+test('dismissal drafting fills only the selected whole-case disposition, not the grounds or findings',()=>{
+ const template=templateFor('case-dismissal');
+ assert.equal(find(buildAutoFill({template,caseRecord:c}),'s4').text,'');
+ const out=buildAutoFill({template,caseRecord:c,disposition:'Dismissed with prejudice',docs:[motion]});
+ assert.match(find(out,'s4').text,/CR-2027-00001.*dismissed with prejudice/);
+ assert.equal(find(out,'s2').text,'');assert.equal(find(out,'s3').text,'');
+});

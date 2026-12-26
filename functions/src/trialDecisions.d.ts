@@ -1,4 +1,7 @@
 import type {CaseRecord,DocumentRecord} from '../../src/types';
+export const TRIAL_ENDING_TEMPLATES:string[];
+export const dismissalGrounds:string[];
+export const dismissalDispositions:string[];
 export function penalCase(c?:CaseRecord):boolean;
 export function decisionTemplate(c?:CaseRecord):string|undefined;
 export function currentRecords(c:CaseRecord,docs:DocumentRecord[],template:string):DocumentRecord[];

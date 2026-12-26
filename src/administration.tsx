@@ -16,9 +16,11 @@ export const closingDocuments=(c:CaseRecord,docs:DocumentRecord[])=>docs.filter(
   if(v.sentencingRequired)return !!v.sentencingId&&d.id===v.sentencingId&&d.templateId==='sentencing'&&d.body.includes(v.mandateNumber);
   return d.id===v.verdictId&&d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'&&d.body.includes(v.mandateNumber);
  }
+ const dismissals=docs.filter(x=>x.caseId===c.id&&x.state==='Issued'&&!x.supersededById&&x.templateId==='case-dismissal');
+ if(dismissals.length)return dismissals.length===1&&d.id===dismissals[0].id&&(!c.remandMandateId||d.body.includes(docs.find(m=>m.id===c.remandMandateId)?.documentNumber||'unavailable mandate number'));
  const trial=trialState(c,docs);
  if(penalCase(c)&&(trial.conflict||trial.verdict&&trial.verdict.disposition!=='Not guilty'&&d.id!==trial.sentence?.id||trial.verdict?.disposition==='Not guilty'&&trial.hasSentence))return false;
- return (['judgment','sentencing','civil-verdict','family-determination','probate-determination','case-closure-order'].includes(d.templateId||'')||d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'&&!c.remandFromId||d.templateId==='remand-order'&&d.disposition==='Proceedings concluded'&&!!c.remandFromId)&&(!c.remandMandateId||d.body.includes(docs.find(m=>m.id===c.remandMandateId)?.documentNumber||'unavailable mandate number'));
+ return (['judgment','sentencing','civil-verdict','family-determination','probate-determination','case-closure-order'].includes(d.templateId||'')||d.templateId==='criminal-verdict'&&d.disposition==='Not guilty'||d.templateId==='remand-order'&&d.disposition==='Proceedings concluded'&&!!c.remandFromId)&&(!c.remandMandateId||d.body.includes(docs.find(m=>m.id===c.remandMandateId)?.documentNumber||'unavailable mandate number'));
 });
 function Panel({title,children,action}:{title:string;children:ReactNode;action?:ReactNode}){return <section className="panel gen5-panel"><div className="panel-head"><h2>{title}</h2>{action}</div><div className="panel-body">{children}</div></section>}
 function Button({children,onClick,type='button',primary=false,disabled=false}:{children:ReactNode;onClick?:()=>void;type?:'button'|'submit';primary?:boolean;disabled?:boolean}){return <button className={'btn '+(primary?'primary':'secondary')} type={type} onClick={onClick} disabled={disabled}>{children}</button>}

@@ -5,7 +5,7 @@ import { defineString } from 'firebase-functions/params';
 import { TEMPLATES,templateFor,isJudicial,formal,published,isPendingMotion,eligible,canAmend,versionMatches,documentNumber,validateDraft,verifyRelation,authorizeDocumentAction,nextDocumentState,authorFor,revisionSnapshot } from './paperwork.js';
 import {createAdministrationService,eligibleClosingInstrument} from './administrationService.js';
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
-import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,penalCase} from './trialDecisions.js';
+import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,TRIAL_ENDING_TEMPLATES} from './trialDecisions.js';
 import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
@@ -275,9 +275,18 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     if(d.supersedesId)checkAmendment(previous,d.caseId,t,d.authorRole);
     const directed=activeAppellateVerdict(c);
     input(()=>validateAppellateSentencing(d,c));
-    if(penalCase(c)&&!directed&&['criminal-verdict','sentencing'].includes(t.id)){
+    if(TRIAL_ENDING_TEMPLATES.includes(t.id)){
       const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
       input(()=>validateTrialInstrument(d,c,records.docs.map(x=>({...x.data(),id:x.id}))));
+    }
+    if(t.id==='case-dismissal'){
+      const [hearings,appeals]=await Promise.all([tx.get(db.collection('hearings').where('caseId','==',c.number)),tx.get(db.collection('appeals').where('sourceCaseId','==',c.number))]);
+      if(hearings.docs.some(h=>h.data().state!=='Concluded'))throw new HttpsError('failed-precondition','Conclude the active courtroom session before issuing a dismissal.');
+      if(appeals.docs.some(a=>a.data().stage!=='Mandate issued'))throw new HttpsError('failed-precondition','Resolve the active appellate review before dismissing the case.');
+      if(c.remandMandateId){
+        const mandate=required(await tx.get(db.doc('caseDocuments/'+c.remandMandateId)));
+        if(mandate.state!=='Issued'||!d.sections.s1.split(/[^A-Za-z0-9-]+/).includes(mandate.documentNumber))throw new HttpsError('failed-precondition','Identify the current appellate mandate in the procedural history.');
+      }
     }
     if(directed&&t.id==='sentencing'){
       const currentVerdict=required(await tx.get(db.doc('caseDocuments/'+directed.verdictId)));
@@ -293,7 +302,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       if(mandate.state!=='Issued'||!d.sections.s1.includes(mandate.documentNumber))throw new HttpsError('failed-precondition','Identify the exact received mandate number in the first section.');
     }else{
       const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
-      if(!records.docs.some(x=>{const r=x.data();return r.state==='Issued'&&!r.supersededById&&['judgment','criminal-verdict','civil-verdict','family-determination','probate-determination','sentencing','injunction','appellate-opinion'].includes(r.templateId)&&d.sections.s1.includes(r.documentNumber)}))throw new HttpsError('failed-precondition','Identify the exact current issued decision number in the first section.');
+      if(!records.docs.some(x=>{const r=x.data();return r.state==='Issued'&&!r.supersededById&&['judgment','case-dismissal','criminal-verdict','civil-verdict','family-determination','probate-determination','sentencing','injunction','appellate-opinion'].includes(r.templateId)&&d.sections.s1.includes(r.documentNumber)}))throw new HttpsError('failed-precondition','Identify the exact current issued decision number in the first section.');
     }
   }
   const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
@@ -333,6 +342,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       const trialPatch=trialVerdictPatch(next,c);
       if(trialPatch){
         tx.update(caseRef,trialPatch);
+        if(t.id==='case-dismissal')notice(tx,day,'Dismissal issued: '+d.caseId,'Review remaining motions, proceedings and proposals, then close the case using '+next.documentNumber+'.',d.caseId);
         if(t.id==='criminal-verdict'&&trialPatch.awaitingSentencing)notice(tx,day,'Sentencing required: '+d.caseId,'Verdict '+next.documentNumber+' is issued. Open Decisions to prepare sentencing.',d.caseId);
       }
       if(next.state!=='Recorded')notice(tx,day,label+': '+d.documentNumber,d.title+' in '+c.title,d.caseId);

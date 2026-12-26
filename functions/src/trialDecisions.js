@@ -2,6 +2,9 @@
 import {activeAppellateVerdict,requiresSentencing} from './verdictMandate.js';
 export const penalCase=c=>['Criminal','Municipal'].includes(c?.type);
 export const decisionTemplate=c=>({Criminal:'criminal-verdict',Municipal:'criminal-verdict',Civil:'civil-verdict',Family:'family-determination',Probate:'probate-determination'})[c?.type];
+export const TRIAL_ENDING_TEMPLATES=['criminal-verdict','civil-verdict','family-determination','probate-determination','judgment','sentencing','case-dismissal'];
+export const dismissalGrounds=['Granted motion to dismiss','Lack of jurisdiction','Procedural defect','Insufficient legal basis','Voluntary withdrawal / abandonment','Mootness','Other fictional legal ground'];
+export const dismissalDispositions=['Dismissed with prejudice','Dismissed without prejudice'];
 export const currentRecords=(c,docs,template)=>docs.filter(d=>d.caseId===c.number&&d.state==='Issued'&&!d.supersededById&&d.templateId===template);
 export function trialState(c,docs){
  const verdicts=penalCase(c)?currentRecords(c,docs,'criminal-verdict'):[];
@@ -21,6 +24,18 @@ export function verdictCounts(verdict){
  return lines.map(s=>{const m=s.match(/^Count (\d+) \| ([^|]+) \| (Guilty|Not guilty)$/);return m?{number:Number(m[1]),label:m[2].trim(),result:m[3]}:null}).filter(Boolean);
 }
 export function validateTrialInstrument(d,c,docs){
+ if(!TRIAL_ENDING_TEMPLATES.includes(d.templateId))return;
+ const current=docs.filter(x=>x.caseId===c.number&&x.state==='Issued'&&!x.supersededById&&TRIAL_ENDING_TEMPLATES.includes(x.templateId));
+ if(d.templateId==='case-dismissal'){
+  if(!decisionTemplate(c))throw Error('Use a trial case for an order of dismissal.');
+  if(activeAppellateVerdict(c)||c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId)throw Error('The controlling appellate verdict or sentencing mandate cannot be replaced by a dismissal.');
+  if(current.length)throw Error('An issued trial decision already controls the matter. Use the appropriate appellate process rather than dismissing it.');
+  if(d.supersedesId)throw Error('A dismissal must be a separate judicial instrument.');
+  if(!dismissalDispositions.includes(d.disposition))throw Error('Select a dismissal disposition.');
+  if(!d.sections?.s4?.toLowerCase().includes(d.disposition.toLowerCase())||!d.sections.s4.includes(c.number))throw Error('The operative order must expressly state the selected dismissal type and identify this case number.');
+  return;
+ }
+ if(current.some(x=>x.templateId==='case-dismissal'))throw Error('An issued dismissal controls the case. Reversal through an appellate mandate is required before entering another trial decision.');
  if(!penalCase(c)||activeAppellateVerdict(c)||!['criminal-verdict','sentencing'].includes(d.templateId))return;
  const s=trialState(c,docs);
  const remand=c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId?c.sentenceRemand:null;
@@ -43,6 +58,11 @@ export function validateTrialInstrument(d,c,docs){
  }
 }
 export function validateTrialClosure(c,docs,selected){
+ const dismissals=currentRecords(c,docs,'case-dismissal');
+ if(dismissals.length){
+  if(dismissals.length!==1||selected!==dismissals[0].id||docs.some(d=>d.caseId===c.number&&d.state==='Issued'&&!d.supersededById&&d.templateId!=='case-dismissal'&&TRIAL_ENDING_TEMPLATES.includes(d.templateId)))throw Error('Close the case using the single controlling dismissal order; review any competing issued decisions first.');
+  return;
+ }
  if(!penalCase(c)||activeAppellateVerdict(c))return;
  const s=trialState(c,docs);
  if(s.conflict)throw Error('Resolve competing verdicts or sentences before closure.');
@@ -50,6 +70,7 @@ export function validateTrialClosure(c,docs,selected){
  if(s.verdict?.disposition==='Not guilty'&&s.hasSentence)throw Error('Review the conflicting sentence and acquittal before closure.');
 }
 export function trialVerdictPatch(d,c){
+ if(d.templateId==='case-dismissal')return {status:'Under advisement',awaitingSentencing:false};
  if(!penalCase(c)||activeAppellateVerdict(c))return null;
  if(d.templateId==='criminal-verdict')return {status:'Under advisement',awaitingSentencing:requiresSentencing(d.disposition)};
  if(d.templateId==='sentencing')return {awaitingSentencing:false};
