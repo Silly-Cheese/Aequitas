@@ -20,3 +20,5 @@ export function validateAppellateSentencing(d,c){
  const first=d.sections?.s1||'';
  if(!first.includes(v.verdictNumber)||!first.includes(v.mandateNumber))throw Error('Identify the current appellate-directed verdict '+v.verdictNumber+' and mandate '+v.mandateNumber+' in Convictions and verdict.');
 }
+
+export const dismissalReopenText=(number,caseId)=>'BINDING DISMISSAL DIRECTION — '+caseId+'\nThe dismissal order '+number+' is set aside. Reopen the originating case for a new determination or further proceedings. No verdict or sentence is entered by this direction.';
