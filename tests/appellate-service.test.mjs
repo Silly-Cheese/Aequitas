@@ -430,3 +430,48 @@ test('hierarchy directions refuse stale current scope and unresolved obligations
  await assert.rejects(issue(),/current trial decisions changed/);
  assert.equal(get('appeals',upper.id).stage,'Opinion issued');assert.equal(get('caseDocuments',d.id).supersededById,undefined);
 });
+
+
+function capitalFixture(state='Signed'){
+ const f=fixture('Criminal','Guilty'),{c,db,get}=f;
+ const d={...f.d,id:'capital-order',templateId:'sentencing',title:'Judgment of sentence — death penalty',documentNumber:'DOC-2027-000002',version:state==='Issued'?3:2,state,body:'Fictional capital sentence.',sections:{s1:f.d.documentNumber,s3:'Count 1: fictional charge\nSentence type: Death penalty',s5:'Controlling custodial disposition: Death penalty.'},filedDate:state==='Issued'?'2027-02-01':null};
+ db.data.set('caseDocuments/'+d.id,d);db.data.set('system/config',{...get('system','config'),nextDocumentSequence:3});return {...f,capital:d};
+}
+test('capital issuance registers a separate urgent appellate case and freezes the exact prospective issued version',async()=>{
+ const {db,c,capital,service,get}=capitalFixture();
+ const issued={...capital,state:'Issued',version:3,filedDate:'2027-02-01'};
+ const result=await db.runTransaction(async tx=>{
+  const cfg=get('system','config'),p=await service.prepareCapitalAppeal(tx,issued,c,cfg,{prospective:true});
+  tx.update(db.doc('caseDocuments/'+capital.id),issued);
+  return service.applyRegistration(tx,p,cfg,'owner');
+ });
+ assert.equal(result.created,true);const a=get('appeals',result.caseId);
+ assert.equal(a.mandatoryCapitalReview,true);assert.equal(a.registrationMode,'Automatic at issuance');assert.equal(a.sourceDecisionId,capital.id);assert.equal(a.sourceDecisionVersion,3);assert.equal(a.stage,'Opening brief');assert.equal(a.appellant,c.partyB);assert.equal(a.issueList.length,3);
+ assert.equal(get('cases',result.caseId).priority,'Urgent');
+ const frozen=db.records('appealRecordItems').find(x=>x.appealId===result.caseId&&x.sourceId===capital.id);
+ assert.equal(frozen.state,'Issued');assert.equal(frozen.version,3);assert.equal(frozen.body,issued.body);
+ assert.equal(get('caseDocuments',a.noticeId).title,'Notice of mandatory capital appeal');
+ assert.deepEqual(await service.recoverCapitalAppeal({caseId:c.number,decisionId:capital.id}),{caseId:result.caseId,created:false});
+ assert.equal(db.records('appeals').length,1);
+});
+test('missing capital review can be recovered for a previously closed trial without changing the signed sentence or closure',async()=>{
+ const {db,c,capital,service,get}=capitalFixture('Issued'),before=structuredClone(capital);
+ await assert.rejects(async()=>service.recoverCapitalAppeal({caseId:c.number,decisionId:capital.id},'outsider'));
+ const result=await service.recoverCapitalAppeal({caseId:c.number,decisionId:capital.id});
+ assert.equal(get('appeals',result.caseId).registrationMode,'Recovered issued sentence');
+ assert.equal(get('cases',c.number).status,'Closed');assert.deepEqual(get('caseDocuments',capital.id),before);
+ assert.deepEqual(await service.recoverCapitalAppeal({caseId:c.number,decisionId:capital.id}),{caseId:result.caseId,created:false});
+ assert.equal(db.records('appeals').length,1);
+ await assert.rejects(service.recoverCapitalAppeal({caseId:c.number,decisionId:'judgment-1'}),/capital sentence/);
+});
+test('capital issuance cannot partially commit when an active appeal or oversized record prevents certification',async()=>{
+ const {db,c,capital,service,get,file}=capitalFixture();
+ await file();
+ const prospective={...capital,state:'Issued',version:3,filedDate:'2027-02-01'};
+ await assert.rejects(db.runTransaction(async tx=>{const cfg=get('system','config'),p=await service.prepareCapitalAppeal(tx,prospective,c,cfg,{prospective:true});tx.update(db.doc('caseDocuments/'+capital.id),prospective);return service.applyRegistration(tx,p,cfg,'owner')}),/pending appeal/);
+ assert.equal(get('caseDocuments',capital.id).state,'Signed');assert.equal(db.records('appeals').length,1);
+ const other=capitalFixture();
+ for(let i=0;i<301;i++)other.db.data.set('hearingTranscript/many-'+i,{caseId:other.c.number,text:'Test',sequence:i});
+ await assert.rejects(other.db.runTransaction(tx=>other.service.prepareCapitalAppeal(tx,prospective,other.c,other.get('system','config'),{prospective:true})),/300-item/);
+ assert.equal(other.get('caseDocuments',capital.id).state,'Signed');assert.equal(other.db.records('appeals').length,0);
+});
