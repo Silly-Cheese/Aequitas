@@ -10,7 +10,7 @@ import {DraftAutofillPanel} from './draftAutofillPanel';
 import {activeAppellateVerdict,sentencingSections} from './verdictWorkflow';
 import {opinionSections,reviewCurrent} from '../functions/src/appellateReview.js';
 import {mandateSections} from './appellate';
-import rawTemplates from '../functions/src/paperworkCatalog.json';
+import rawTemplates from '../functions/src/paperworkCatalog.json' with {type:'json'};
 
 interface Template {id:string;title:string;category:string;sections:{key:string;label:string;required:boolean}[];caseTypes?:string[];closedAllowed?:boolean;relation?:'motion'|'ruling';dispositions?:string[]}
 const templates:Template[]=(rawTemplates as Template[]).filter(t=>!['notice-appeal','appellate-concurrence','appellate-dissent'].includes(t.id));
