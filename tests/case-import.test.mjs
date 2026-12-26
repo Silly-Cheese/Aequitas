@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MemoryDB} from './memory-firestore.mjs';
-import {prepareCaseImport,parseCsvPacket} from '../functions/src/caseImport.js';
+import {prepareCaseImport,parseCsvPacket,decodePacketFile,detectPacketFormat} from '../functions/src/caseImport.js';
 import {createCaseImportService} from '../functions/src/caseImportService.js';
 import {revisionSnapshot,isPendingMotion} from '../functions/src/paperwork.js';
 
@@ -139,4 +139,60 @@ test('invalid later record rejects entire batch, leaves counters unchanged',asyn
  const {db,importCase,configRef}=fixture(),before=structuredClone(db.data);
  await assert.rejects(importCase({...input,text:packet+'\n[evidence]\ntitle: Broken\nside: Court'}));
  assert.deepEqual(db.data,before);assert.equal(db.data.get(configRef.path).nextCaseSequence,7);
+});
+
+test('file decoder and content detection support direct CSV/TSV upload, BOM, Excel separator markers and legacy encodings',()=>{
+ const csv='record;type;title;partyA;partyB;summary\r\ncase;Family;Family case;A;B;Disputed matters\r\n';
+ const bytes=Buffer.concat([Buffer.from([255,254]),Buffer.from('sep=;\r\n'+csv,'utf16le')]);
+ const text=decodePacketFile(bytes);assert.equal(detectPacketFormat(text,'case.csv'),'csv');assert.equal(detectPacketFormat(text),'csv');
+ assert.equal(prepareCaseImport({format:'csv',text},day).case.title,'Family case');
+ const tab=csv.replaceAll(';','\t');assert.equal(detectPacketFormat(tab),'csv');assert.equal(prepareCaseImport({format:'csv',text:tab},day).case.type,'Family');
+ const win=Buffer.from('record,type,title,partyA,partyB,summary\ncase,Civil,Caf\xe9,A,B,Disputed', 'latin1');
+ assert.equal(prepareCaseImport({format:'csv',text:decodePacketFile(win)},day).case.title,'Café');
+ const quotes='"Record","Type","Title","PartyA","PartyB","Summary"\n"case","Civil","Quoted", "A" ,"B","Contested"';
+ assert.equal(detectPacketFormat(quotes),'csv');assert.equal(prepareCaseImport({format:'csv',text:quotes},day).case.title,'Quoted');
+ assert.equal(detectPacketFormat(base),'txt');assert.equal(detectPacketFormat('Ordinary narrative'),'narrative');
+ assert.throws(()=>decodePacketFile(Uint8Array.from([65,0,66,0])),/text or CSV/);
+});
+test('full 56-item reordered-header CSV packet opens and shifts all calendar rows together without altering text',()=>{
+ const header=['record','type','title','partyA','partyB','summary','priority','courtId','key','template','side','related','s1','s2','s3','s4','s5','s6','s7','s8','s9','s10','description','source','challenge','name','role','statement','limitation','kind','date','time','body'];
+ const rows=[{record:'case',type:'Family',title:'Complex fictional family matter',partyA:'A',partyB:'B',summary:'Contested family matters, with a schedule prepared January 26, 2027.',priority:'Priority',courtId:'district'}];
+ for(let i=1;i<=9;i++)rows.push({record:'issue',title:'Issue '+i,description:'Contested issue '+i});
+ for(let i=1;i<=4;i++){
+  rows.push({record:'motion',title:'Motion '+i,key:'motion'+i,template:'motion-general',side:'partyA',s1:'Case pending',s2:'Disputed matter',s4:'Requested relief'});
+  rows.push({record:'filing',title:'Opposition '+i,key:'response'+i,template:'motion-response',side:'partyB',related:'motion'+i,s1:'Motion '+i,s2:'Denied allegation',s3:'Argument',s4:'Deny or hear'});
+ }
+ for(let i=1;i<=7;i++)rows.push({record:'filing',title:'Affidavit '+i,key:'affidavit'+i,template:'affidavit',side:'partyA',s1:'Affiant',s2:'Fictional statement, dated January 26, 2027.\n'+'Disputed detail. '.repeat(120),s3:'Attestation'});
+ for(let i=1;i<=12;i++)rows.push({record:'evidence',title:'Exhibit '+i,description:'Contested exhibit with "quotes", commas and detail. '+('Fictional content. '.repeat(50)),source:'A',side:'partyA',challenge:'Disputed'});
+ for(let i=1;i<=9;i++)rows.push({record:'witness',name:'Witness '+i,role:'Observer',statement:'Listed statement',limitation:'Limited observations',side:'Court'});
+ for(let i=1;i<=4;i++)rows.push({record:'hearing',title:'Hearing '+i,kind:'Conference',date:'2027-02-0'+i,time:'09:30'});
+ for(let i=1;i<=5;i++)rows.push({record:'deadline',title:'Deadline '+i,date:'2027-02-0'+(i+2),side:'Court'});
+ for(let i=1;i<=2;i++)rows.push({record:'record',title:'Chronology '+i,body:'Source chronology.',side:'Court'});
+ const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
+ const text=header.join(',')+'\r\n'+rows.map(r=>header.map(k=>quote(r[k])).join(',')).join('\r\n');
+ assert.equal(rows.length,57);assert.ok(text.length>25000);
+ const raw=prepareCaseImport({format:'csv',text},'2027-01-26');
+ const preview=prepareCaseImport({format:'csv',text,schedulePolicy:'shift-past'},'2027-04-01');
+ assert.equal(preview.items.length,56);assert.equal(preview.scheduleAdjustment.affectedCount,9);
+ assert.equal(preview.scheduleAdjustment.days,59);
+ const hearings=preview.items.filter(x=>x.record==='hearing');
+ assert.equal(hearings[0].originalDate,'2027-02-01');assert.equal(hearings[0].date,'2027-04-01');assert.equal(hearings[3].date,'2027-04-04');
+ assert.deepEqual(preview.items.filter(x=>x.record==='filing'),raw.items.filter(x=>x.record==='filing'));
+ assert.equal(raw.scheduleAdjustment,null);
+});
+test('transaction preserves source dates and adjustment certificate, rejects stale previews, keeps exact import deduplication',async()=>{
+ const {db,importCase,configRef}=fixture();
+ const advanced='2027-03-01';db.data.set(configRef.path,{...db.data.get(configRef.path),simulationDate:advanced});
+ const shifted={...input,schedulePolicy:'shift-past',reviewedDay:advanced};
+ await assert.rejects(importCase({...shifted,reviewedDay:day}),/simulation date changed/);
+ assert.equal(db.records('cases').length,0);
+ const r=await importCase(shifted);
+ const d=db.records('dockets')[0],deadline=db.records('caseDeadlines')[0];
+ assert.equal(deadline.dueDate,advanced);assert.equal(deadline.originalDate,'2027-02-02');
+ assert.equal(d.date,'2027-03-02');assert.equal(d.originalDate,'2027-02-03');
+ assert.equal(db.records('simulationEvents')[0].deadlineDueDate,advanced);
+ const cert=db.records('caseDocuments').find(x=>x.title==='Certificate of imported calendar adjustment');
+ assert.match(cert.body,/2027-02-03 → 2027-03-02/);
+ assert.equal(db.records('cases')[0].importScheduleAdjustment.days,27);
+ assert.deepEqual(await importCase({...shifted,reviewedDay:day}),{id:r.id,created:false});
 });
