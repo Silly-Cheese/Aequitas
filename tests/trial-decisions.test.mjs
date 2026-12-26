@@ -49,3 +49,25 @@ test('sentence totals distinguish concurrent and consecutive terms, cap credit, 
  assert.deepEqual(sentenceTotals(terms,'Consecutive','30'),{custody:18,supervision:15,credit:18,remaining:0,fine:3.3,restitution:13});
  assert.equal(sentenceTotals(terms,'Consecutive','1',true).custody,0);
 });
+
+test('whole-case dismissal is a distinct appealable terminal order for all five trial case types',()=>{
+ const t=templateFor('case-dismissal');
+ for(const [type,courtId] of [['Criminal','district'],['Municipal','municipal'],['Civil','district'],['Family','district'],['Probate','district']]){
+  const cc={...c,type,courtId};
+  const sections={s1:'Case record',s2:'Procedural defect',s3:'Fictional findings.',s4:'IT IS ORDERED that '+cc.number+' is dismissed without prejudice.',s5:'Review for closure.'};
+  const d={...validateDraft({title:t.title,sections,disposition:'Dismissed without prejudice'},t,cc,true),id:'dismissal',caseId:cc.number,templateId:t.id,state:'Issued',version:3};
+  assert.equal(eligibleClosingInstrument(d,cc,cc.number),true);
+  assert.equal(appealable(d,cc),true);
+  assert.doesNotThrow(()=>validateTrialInstrument(d,cc,[]));
+  assert.deepEqual(trialVerdictPatch(d,cc),{status:'Under advisement',awaitingSentencing:false});
+  assert.doesNotThrow(()=>validateTrialClosure(cc,[d],d.id));
+  assert.throws(()=>validateTrialClosure(cc,[d],'other'),/controlling dismissal/);
+  assert.throws(()=>validateTrialInstrument(d,cc,[d]),/already controls/);
+  assert.throws(()=>validateTrialInstrument({...verdict,templateId:decisionTemplate(cc)},cc,[d]),/issued dismissal/);
+  assert.throws(()=>validateTrialInstrument({...d,disposition:'Dismissed with prejudice'},cc,[]),/operative order/);
+  assert.throws(()=>validateTrialInstrument(d,cc,[{...d,templateId:'judgment'}]),/already controls/);
+ }
+ assert.throws(()=>validateDraft({title:t.title,sections:{},disposition:'Dismissed without prejudice'},t,{...c,type:'Appeal'}),/not available/);
+ assert.throws(()=>validateTrialInstrument({templateId:'case-dismissal'},c,[verdict]),/already controls/);
+ assert.throws(()=>validateTrialInstrument({templateId:'case-dismissal'},c,[sentence]),/already controls/);
+});

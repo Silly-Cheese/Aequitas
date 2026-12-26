@@ -2,6 +2,8 @@
 // interface-only: they never enter a formal document automatically.
 const g=(question,include,example,warning='')=>({question,include,example,warning});
 const guides={
+ 'Grounds for dismissal':g('Why should the entire case be dismissed?','Identify the procedural basis and applicable fictional authority; distinguish a dismissal from a merits verdict.','“Dismissal is considered on the ground of [specified reason].”'),
+ 'Further directions':g('What should the clerk and parties do next?','Record any remaining directions and address pending matters before case closure. Do not invent new obligations.','“The clerk shall retain the record and review [remaining proceedings] before closure.”'),
  'Petitions and interests before the court':g('Which family petitions and interests are before the Court?','Identify the parties, each requested arrangement, and the relevant prior order.','[Party] requests [arrangement] concerning [interest].'),
  'Notice, circumstances and findings':g('What notice and changed circumstances are established?','Describe service, interests affected, and specific supported financial or other circumstances.','[Notice record] shows [notice]; [evidence] establishes [circumstance].'),
  'Determinations on each petition':g('How is each petition resolved?','Identify each request and whether granted, denied or granted in part, with the supported outcome.','Petition [number] is [result] for [reason].'),
@@ -183,6 +185,7 @@ const categoryGuides={
 };
 const specific={
  'motion-ruling':{purpose:'You are deciding whether to grant or deny a particular motion. Read the request first. The selected result is not enough: your written reasoning and final directions make up the order.',checks:categoryGuides['Judicial ruling'].checks},
+ 'case-dismissal':{purpose:'Dismiss an entire fictional trial case without entering a new verdict or sentence. A dismissal order does not itself resolve unrelated pending motions or proposals.',checks:['Identify the whole case and actual procedural record.','State why dismissal is justified and whether it is with or without prejudice.','State the case number and exact selected dismissal type in Operative order.','Resolve remaining docket matters and close using this issued order.']},
  'criminal-verdict':{purpose:'Make a separate decision on each fictional criminal count after reviewing the record. A charge or jury recommendation alone is not a verdict.',checks:categoryGuides['Judicial decision'].checks},
  'civil-verdict':{purpose:'Decide each civil claim, identify who prevails and state relief supported by the fictional record.',checks:categoryGuides['Judicial decision'].checks},
  'appellate-opinion':{purpose:'Explain the reviewing panel’s recorded decision on the challenged lower-court judgment. Work from the certified appellate record, not new evidence.',checks:['Identify the lower-court decision and questions raised.','Apply the in-game standard of review.','Match the written disposition to the recorded majority vote and address each issue.']},
@@ -195,6 +198,8 @@ const dispositions={
  'Granted':'The request is allowed. State exactly what relief is granted.',
  'Denied':'The request is not allowed. Explain why and what remains in effect.',
  'Granted in part':'Only part of the request is allowed. Identify the granted and denied portions.',
+ 'Dismissed with prejudice':'The fictional order bars refiling the dismissed matter. Explain the basis and specify the entire scope.',
+ 'Dismissed without prejudice':'The fictional order dismisses the matter without itself barring a later eligible new filing.',
  'Dismissed as moot':'The requested decision is no longer needed in the fictional proceeding; explain the record-supported reason.',
  'Guilty':'The Court finds the charge established under the fictional standard. Address each count separately.',
  'Not guilty':'The Court finds the charge not established under the fictional standard. State the result for each count.',

@@ -1494,6 +1494,49 @@
     ]
   },
   {
+    "id": "case-dismissal",
+    "title": "Order of dismissal",
+    "category": "Judicial decision",
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Procedural history",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Grounds for dismissal",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Findings and conclusions",
+        "required": true
+      },
+      {
+        "key": "s4",
+        "label": "Operative order",
+        "required": true
+      },
+      {
+        "key": "s5",
+        "label": "Further directions",
+        "required": true
+      }
+    ],
+    "caseTypes": [
+      "Criminal",
+      "Municipal",
+      "Civil",
+      "Family",
+      "Probate"
+    ],
+    "dispositions": [
+      "Dismissed with prejudice",
+      "Dismissed without prejudice"
+    ]
+  },
+  {
     "id": "case-closure-order",
     "title": "Order concluding proceedings",
     "category": "Judicial order",

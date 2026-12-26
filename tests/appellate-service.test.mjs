@@ -278,3 +278,20 @@ test('already issued sentencing remand has a guarded one-time implementation and
  assert.equal(get('caseDocuments',d.id).supersededById,undefined);
  assert.deepEqual(get('caseDocuments',m.id),priorMandate);
 });
+
+test('reversing a whole-case dismissal reopens the trial without overwriting historical paperwork',async()=>{
+ for(const outcome of ['Reversed','Affirmed']){
+  const f=fixture('Civil'),{db,c,d,service,get,publish}=f;
+  const dismissal={...d,templateId:'case-dismissal',title:'Order of dismissal',disposition:'Dismissed without prejudice',body:'ORIGINAL DISMISSAL',sections:{s1:'Original case',s2:'Procedural defect',s3:'Findings',s4:'The entire '+c.number+' is dismissed without prejudice.',s5:'Review for closure.'}};
+  db.data.set('caseDocuments/'+d.id,dismissal);
+  const {id,opinion}=await readyVerdictAppeal(f,outcome);
+  const m=await publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s2:'Follow the appellate disposition',s3:'Disposition: '+outcome}});
+  const trial=get('cases',c.number),prior=get('caseDocuments',d.id);
+  assert.equal(prior.body,'ORIGINAL DISMISSAL');
+  assert.deepEqual(prior.signature,dismissal.signature);
+  if(outcome==='Reversed'){
+   assert.equal(prior.supersededById,m.id);assert.equal(trial.status,'Under advisement');assert.equal(trial.awaitingSentencing,false);
+   assert.doesNotThrow(()=>validateTrialInstrument({templateId:'civil-verdict'},c,[prior]));
+  }else{assert.equal(prior.supersededById,undefined);assert.equal(trial.status,'Closed');assert.throws(()=>validateTrialInstrument({templateId:'civil-verdict'},c,[prior]),/issued dismissal/)}
+ }
+});

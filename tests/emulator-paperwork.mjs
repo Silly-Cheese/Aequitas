@@ -111,10 +111,34 @@ try{
   const result=await owner.call('transitionFormalDocument',{id:draft.id,version:2,action:'publish',confirm:true});
   return {id:draft.id,doc:(await getDoc(doc(owner.db,'caseDocuments',draft.id))).data(),result};
  };
+ // A whole-case dismissal has its own paperwork, closure and appeal-reversal lifecycle.
+ const dismissedCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Dismissal demo',summary:'Fictional procedural dismissal.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
+ const competing=await owner.call('createFormalDocument',{...make(templateFor('criminal-verdict')),caseId:dismissedCase,templateId:'criminal-verdict',requestId:'demo-dismissal-competing-verdict',disposition:'Not guilty'});
+ await owner.call('transitionFormalDocument',{id:competing.id,version:1,action:'sign',confirm:true});
+ const dt=templateFor('case-dismissal'),dismissalSections={s1:'Procedural case record.',s2:'Procedural defect.',s3:'The record establishes the fictional grounds.',s4:'IT IS ORDERED that the entire '+dismissedCase+' is dismissed without prejudice.',s5:'Review closure.'};
+ const mismatch=await owner.call('createFormalDocument',{...make(dt),caseId:dismissedCase,templateId:dt.id,requestId:'demo-dismissal-mismatched-draft',sections:dismissalSections,disposition:'Dismissed with prejudice'});
+ await assert.rejects(owner.call('transitionFormalDocument',{id:mismatch.id,version:1,action:'sign',confirm:true}));
+ const dismissal=await issueIn(dismissedCase,dt.id,'demo-dismissal-issued-order',dismissalSections,'Dismissed without prejudice');
+ assert.equal((await getDoc(doc(owner.db,'cases',dismissedCase))).data().awaitingSentencing,false);
+ await assert.rejects(owner.call('transitionFormalDocument',{id:competing.id,version:2,action:'publish',confirm:true}));
+ await owner.call('updateCaseStatus',{caseId:dismissedCase,status:'Closed',reason:'Dismissal entered and reviewed.',closingDecisionId:dismissal.id});
+ assert.equal((await getDoc(doc(owner.db,'cases',dismissedCase))).data().closingDecisionId,dismissal.id);
+ const dismissalAppeal=await owner.call('fileAppeal',{caseId:dismissedCase,decisionId:dismissal.id,side:'partyA',standard:'De novo',issues:'Was dismissal justified?',relief:'Reverse dismissal and return for further proceedings.'});
+ await owner.call('generateAppellateBrief',{caseId:dismissalAppeal.caseId});await owner.call('generateAppellateBrief',{caseId:dismissalAppeal.caseId});
+ await owner.call('submitAppeal',{caseId:dismissalAppeal.caseId,note:'Submitted on both briefs.'});await owner.call('recordPanelVotes',{caseId:dismissalAppeal.caseId,votes:['Reversed','Reversed','Reversed']});
+ const dismissalOpinion=await issueIn(dismissalAppeal.caseId,'appellate-opinion','demo-dismissal-appeal-opinion',{s5:'Reverse dismissal and reopen the case.'},'Reversed');
+ await owner.call('designatePublication',{caseId:dismissalAppeal.caseId,publication:'Unpublished'});
+ const dismissalMandate=await issueIn(dismissalAppeal.caseId,'appellate-mandate','demo-dismissal-appeal-mandate',{s1:dismissalOpinion.doc.documentNumber,s2:'Set aside the dismissal.',s3:'Reversed for further proceedings.'});
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',dismissal.id))).data().supersededById,dismissalMandate.id);
+ assert.equal((await getDoc(doc(owner.db,'cases',dismissedCase))).data().status,'Under advisement');
+ const revivedVerdict=await issueIn(dismissedCase,'criminal-verdict','demo-dismissal-reopened-acquittal',{s1:'Controlling mandate: '+dismissalMandate.doc.documentNumber,s3:'Count 1 | Fictional charge | Not guilty'},'Not guilty');
+ await owner.call('updateCaseStatus',{caseId:dismissedCase,status:'Closed',reason:'New acquittal entered under mandate.',closingDecisionId:revivedVerdict.id});
  // Ordinary mixed verdict must lead to a linked sentence, not an unrelated judgment.
  const ordinary=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Ordinary demo',summary:'Fictional multi-count case.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
  const ordinaryVerdict=await issueIn(ordinary,'criminal-verdict','demo-ordinary-mixed-001',{s1:'Count 1: fictional charge; Count 2: fictional charge',s3:'Count 1 | First fictional charge | Guilty\nCount 2 | Second fictional charge | Not guilty'},'Mixed verdict');
  assert.equal((await getDoc(doc(owner.db,'cases',ordinary))).data().awaitingSentencing,true);
+ const invalidDismissal=await owner.call('createFormalDocument',{...make(dt),caseId:ordinary,templateId:dt.id,requestId:'demo-dismissal-after-conviction',sections:{...dismissalSections,s4:'The case '+ordinary+' is dismissed without prejudice.'},disposition:'Dismissed without prejudice'});
+ await assert.rejects(owner.call('transitionFormalDocument',{id:invalidDismissal.id,version:1,action:'sign',confirm:true}));
  const unrelated=await issueIn(ordinary,'judgment','demo-unrelated-judgment-001');
  await assert.rejects(owner.call('updateCaseStatus',{caseId:ordinary,status:'Closed',reason:'Premature',closingDecisionId:unrelated.id}));
  const ordinaryBad=await owner.call('createFormalDocument',{...make(templateFor('sentencing')),caseId:ordinary,templateId:'sentencing',requestId:'demo-ordinary-bad-sentence'});
