@@ -8,6 +8,7 @@ import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocs,collection,setD
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 import {opinionSections} from '../functions/src/appellateReview.js';
 import {hierarchyScope,hierarchyText} from '../functions/src/hierarchyPlan.js';
+import {SPECIAL_SENTENCE_CONFIRMATION,sentenceDispositionLine,controllingCustodyLine} from '../functions/src/trialDecisions.js';
 import {templateFor} from '../functions/src/paperwork.js';
 import {verdictDirectiveText,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 const projectId='demo-aequitas';
@@ -154,7 +155,15 @@ try{
  // A sentence-only reversal retains the conviction and immediately opens a new sentence.
  const sentenceCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Sentencing demo',summary:'Fictional sentence appeal.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
  const sentenceVerdict=await issueIn(sentenceCase,'criminal-verdict','demo-sentence-source-verdict',{s1:'Count 1: fictional charge',s3:'Count 1 | Fictional charge | Guilty'},'Guilty');
- const appealedSentence=await issueIn(sentenceCase,'sentencing','demo-sentence-source-order',{s1:'Controlling verdict: '+sentenceVerdict.doc.documentNumber,s3:'Fictional supervision.'});
+ const specialSections=(kind,mandate='')=>{
+  const label='Count 1: Fictional charge',line=controllingCustodyLine(kind);
+  return {s1:'Controlling verdict: '+sentenceVerdict.doc.documentNumber+(mandate?' · Mandate '+mandate:'')+'\n'+label,s2:'Special sentencing authority and findings: The fictional record authorizes this particular disposition.',s3:label+'\nSentence type: '+kind+'\nFine: $0.00; restitution: $100.00.',s4:line+'\nReview the fictional judgment.'+(kind==='Death penalty'?'\nCapital review directions: Preserve the record for appellate review.':''),s5:sentenceDispositionLine(label,kind)+'\n'+line+'\n'+SPECIAL_SENTENCE_CONFIRMATION};
+ };
+ const capSections=specialSections('Death penalty');
+ const incomplete=await owner.call('createFormalDocument',{...make(templateFor('sentencing')),caseId:sentenceCase,templateId:'sentencing',requestId:'demo-incomplete-capital-draft',sections:{...capSections,s4:controllingCustodyLine('Death penalty')}});
+ await assert.rejects(owner.call('transitionFormalDocument',{id:incomplete.id,version:1,action:'sign',confirm:true}),/capital-case review/);
+ const appealedSentence=await issueIn(sentenceCase,'sentencing','demo-sentence-source-order',capSections);
+ assert.match(appealedSentence.doc.body,/Death penalty/);
  await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Sentence issued',closingDecisionId:appealedSentence.id});
  const sentenceAppeal=await owner.call('fileAppeal',{caseId:sentenceCase,decisionId:appealedSentence.id,side:'partyB',issues:'Review the sentence.',standard:'De novo',relief:'Set aside and resentence.'});
  await owner.call('generateAppellateBrief',{caseId:sentenceAppeal.caseId});
@@ -169,7 +178,8 @@ try{
  assert.equal((await getDoc(doc(owner.db,'caseDocuments',appealedSentence.id))).data().supersededById,sentenceMandate.id);
  assert.ok(!(await getDoc(doc(owner.db,'caseDocuments',sentenceVerdict.id))).data().supersededById);
  await assert.rejects(other.call('applyIssuedSentenceMandate',{caseId:sentenceAppeal.caseId,confirm:true}));
- const replacement=await issueIn(sentenceCase,'sentencing','demo-replacement-sentence',{s1:'Controlling verdict: '+sentenceVerdict.doc.documentNumber+' · Mandate '+sentenceMandate.doc.documentNumber,s3:'Count 1: replacement fictional supervision.'});
+ const replacement=await issueIn(sentenceCase,'sentencing','demo-replacement-sentence',specialSections('Life imprisonment (without parole)',sentenceMandate.doc.documentNumber));
+ assert.match(replacement.doc.body,/Life imprisonment \(without parole\)/);
  assert.equal((await getDoc(doc(owner.db,'cases',sentenceCase))).data().awaitingSentencing,false);
  await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Replacement sentence issued',closingDecisionId:replacement.id});
 
