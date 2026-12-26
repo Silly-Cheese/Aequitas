@@ -6,3 +6,4 @@ export function activeAppellateVerdict(c:CaseRecord|undefined):AppellateVerdictR
 export function verdictDirectiveText(d:VerdictDirective,sourceCaseId:string):string;
 export function sentencingVerdictReference(v:AppellateVerdictRecord):string;
 export function validateAppellateSentencing(d:DocumentRecord,c:CaseRecord):void;
+export function dismissalReopenText(number:string,caseId:string):string;
