@@ -7,6 +7,7 @@ import {createAdministrationService,eligibleClosingInstrument} from './administr
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
 import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,TRIAL_ENDING_TEMPLATES,isCapitalSentence} from './trialDecisions.js';
 import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
+import {createCaseImportService} from './caseImportService.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
 import { LEGAL_CODES } from './legalCodes.js';
@@ -38,6 +39,7 @@ function signed(fn){return onCall(options,async request=>{const uid=authorized(r
 const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
+export const {importCase}=createCaseImportService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,signed,saveRevision,counselIds:litigation.counselIds});
 export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
 export const {fileAppeal,recoverCapitalAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;

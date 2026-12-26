@@ -191,3 +191,29 @@ The calculator does not invent a finite release date for life or capital sentenc
 Issuing a signed structured death sentence now atomically registers a separate **urgent Court of Appeals case** on behalf of the convicted party, with a filed notice, an independent panel, an opening brief deadline, three review issues and a certified record containing the exact issued sentence version. Signing alone does not file the appeal, and the life imprisonment options do not automatically file appeals. If a conflicting appeal, active hearing or oversized record stops certification, the capital sentence stays signed rather than being issued without review.
 
 The newly issued judgment opens its appellate workspace immediately. The trial case's **Decisions** and **Appeals** tabs show the mandatory review and its status. Previously issued structured capital judgments (including already closed cases) without an appeal can be repaired from **Appeals → Mandatory capital reviews awaiting registration → Register missing review**, or the trial case's **Register missing mandatory appeal** action. The repair preserves the original judgment, signature and closure history; repeated requests return the existing appeal rather than creating duplicates. The initial mandate must be issued before a current capital trial matter can be closed or its capital sentence amended. An appellate reversal still reopens sentencing. Eligibility and the court hierarchy are fictional; no execution workflow is simulated. No database migration, new rules, indexes, Storage or bootstrap is needed.
+
+## Case packet import (TXT / CSV / plain narrative)
+
+Open **Case registry → Import case**. Read a local TXT or CSV file, or paste the packet directly. The importer offers downloadable TXT/CSV starter packets containing a sample family matter and a **Copy ChatGPT prompt** button that includes the complete schema and supported formal filing templates. Review the parsed case and every record before registering it. The owner-only callable validates the packet again and files everything in one Firestore transaction. The case is assigned its own number, and formal filings receive numbered immutable revisions. An exact repeat of the same packet opens the previously imported case; it does not create another one.
+
+### Structured packets
+
+TXT accepts the optional `AEQUITAS CASE PACKET 1` header, one `[case]` first, and repeatable sections. Use case-sensitive field names as shown in the templates. Write `field: value`, and indent multiline continuation lines with two spaces. CSV uses the same field names in a header, one `record=case` first, then one row per related item; blank irrelevant cells, quote commas/newlines, and double embedded quotes. Each packet imports one case, up to 60 related items, with at most 300,000 input characters.
+
+| Section / record | Fields |
+| --- | --- |
+| case | type, title, partyA, partyB, summary; optional priority (Standard/Priority/Urgent), courtId (inferred from type) |
+| issue | title, description (up to ten alleged counts, claims, citations or petitions; prefilled as undecided items in Decisions) |
+| filing | template (catalog ID), side (partyA/partyB), required s1…sN fields; optional title, key, related (motion key for a response/reply) |
+| motion | Same as filing; defaults to motion-general, requires the template's sections |
+| evidence | title, description, source, side; optional challenge |
+| witness | name, role, statement, limitation, side |
+| hearing | title, kind (Conference, Motion hearing, Arraignment, Evidentiary hearing, Trial, Sentencing, Review), date (YYYY-MM-DD), time (24-hour HH:MM) |
+| deadline | title, date (YYYY-MM-DD), side |
+| record | title, body, optional side (defaults to Court) |
+
+Side is `partyA`, `partyB`, or `Court` for supporting material; formal filings must identify a party. Use dates on or after the current simulation date. Case types are Criminal, Civil, Family, Probate and Municipal. Appeal registration, judicial orders/verdicts, sentence issuance, admissions/exclusions, witness testimony, and judicial signatures remain in their existing controlled workflows. Plea/settlement proposals and post-judgment compliance reports also remain in their respective workflows. All imported exhibits are disclosed, witnesses listed, motions pending, and proceedings scheduled. Imported cases do not receive the generic initial generated response/motion/offer events; explicitly imported deadlines enter the normal automation queue. Later normal judicial activity and other simulation cases are unaffected.
+
+Plain narrative mode accepts ordinary text and guided case details; it saves the supplied text as supporting filing record(s), not automatically interpreted allegations, witnesses or motions. To separate a complex narrative into structured records without manually entering them, copy the ChatGPT prompt and ask it to produce the structured packet.
+
+Files are read in the browser; only the validated content is transmitted to the existing callable and stored as records in Firestore. The server-only receipt collection `caseImportReceipts` stores the packet digest as its ID and the assigned case ID for duplicate prevention. No Firebase Storage, database migration, new rules or bootstrap are required.
