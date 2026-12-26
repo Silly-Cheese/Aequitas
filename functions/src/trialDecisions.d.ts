@@ -15,4 +15,5 @@ export function sentenceKind(term:{custodyKind?:string}):SentenceKind;
 export function controllingCustody(kinds:string[]):SentenceKind;
 export function sentenceDispositionLine(label:string,kind:string):string;
 export function controllingCustodyLine(kind:string):string;
+export function isCapitalSentence(d?:DocumentRecord|null):boolean;
 export function sentenceTotals(terms:{custody:string;supervision:string;fine:string;restitution:string;custodyKind?:SentenceKind}[],mode:string,credit:string,municipal?:boolean):{kind:SentenceKind;custody:number|null;supervision:number;credit:number;remaining:number|null;fixedCustody:number;fixedRemaining:number;fine:number;restitution:number};
