@@ -280,5 +280,83 @@ try{
  assert.equal((await getDoc(doc(owner.db,'cases',historical))).data().status,'Closed');
  assert.deepEqual((await historicalRef.get()).data(),beforeHistorical);
  assert.deepEqual(await owner.call('recoverCapitalAppeal',{caseId:historical,decisionId:historicalDraft.id}),{caseId:recovered.caseId,created:false});
- console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, automatic and recovered mandatory capital review, cascading higher-court mandate and Firestore client-write denial.');
+ // Import full fictional TXT and CSV case packets through the owner-only callable.
+ const importDay=(await getDoc(doc(owner.db,'system','config'))).data().simulationDate;
+ const importPacket=`AEQUITAS CASE PACKET 1
+[case]
+type: Family
+title: Hart v. Hart
+partyA: Rowan Hart
+partyB: Morgan Hart
+summary: The parties dispute a fictional parenting schedule.
+[issue]
+title: Parenting schedule
+description: Whether the requested parenting schedule is supported.
+[motion]
+key: temp
+title: Temporary schedule
+side: partyA
+s1: Pending petition.
+s2: Alleged scheduling dispute.
+s4: Request interim arrangements.
+[filing]
+template: motion-response
+title: Opposition
+side: partyB
+related: temp
+s1: Motion for temporary schedule.
+s2: The schedule is disputed.
+s3: Review both positions.
+s4: Deny or set hearing.
+[evidence]
+title: Calendar
+description: Proposed calendar.
+source: Petitioner
+side: partyA
+[witness]
+name: Avery Lane
+role: Coordinator
+statement: Describes business hours.
+limitation: No personal knowledge of home life.
+side: Court
+[hearing]
+title: Scheduling conference
+kind: Conference
+date: ${importDay}
+time: 10:00
+[deadline]
+title: Exchange calendars
+date: ${importDay}
+side: Court
+[record]
+title: Background chronology
+body: Disputed fictional history.
+side: Court`;
+ const importPayload={format:'txt',text:importPacket};
+ await assert.rejects(other.call('importCase',importPayload));
+ const configBefore=(await getDoc(doc(owner.db,'system','config'))).data();
+ await assert.rejects(owner.call('importCase',{...importPayload,text:importPacket+'\n[evidence]\ntitle: Missing details'}));
+ assert.equal((await getDoc(doc(owner.db,'system','config'))).data().nextCaseSequence,configBefore.nextCaseSequence);
+ const imported=await owner.call('importCase',importPayload);
+ assert.equal(imported.created,true);
+ const importedCase=(await getDoc(doc(owner.db,'cases',imported.id))).data();
+ assert.equal(importedCase.type,'Family');assert.equal(importedCase.importedIssues[0].title,'Parenting schedule');
+ const caseRows=async(name)=>(await getDocs(query(collection(owner.db,name),where('caseId','==',imported.id)))).docs;
+ const importedDocs=await caseRows('caseDocuments'),importedMotion=importedDocs.find(x=>x.data().category==='Motion'),importedResponse=importedDocs.find(x=>x.data().templateId==='motion-response');
+ assert.equal(importedMotion.data().motionStatus,'Pending');assert.equal(importedResponse.data().relatedDocumentId,importedMotion.id);
+ assert.equal((await getDoc(doc(owner.db,'documentRevisions',importedMotion.id+'-v1'))).data().state,'Filed');
+ assert.equal((await caseRows('evidence'))[0].data().status,'Disclosed');assert.equal((await caseRows('witnesses'))[0].data().status,'Listed');
+ assert.equal((await caseRows('dockets'))[0].data().status,'Scheduled');assert.equal((await caseRows('caseDeadlines'))[0].data().status,'Open');
+ assert.equal((await caseRows('simulationEvents')).length,1);
+ assert.deepEqual(await owner.call('importCase',importPayload),{id:imported.id,created:false});
+ // Imported motions go through the same sign/issue lifecycle, rather than being inert notes.
+ const importedRuling=await owner.call('createFormalDocument',{...make(templateFor('motion-ruling')),caseId:imported.id,templateId:'motion-ruling',relatedDocumentId:importedMotion.id,requestId:'demo-import-motion-ruling'});
+ await owner.call('transitionFormalDocument',{id:importedRuling.id,version:1,action:'sign',confirm:true});
+ await owner.call('transitionFormalDocument',{id:importedRuling.id,version:2,action:'publish',confirm:true});
+ assert.notEqual((await getDoc(doc(owner.db,'caseDocuments',importedMotion.id))).data().motionStatus,'Pending');
+ const csvImported=await owner.call('importCase',{format:'csv',text:'record,type,title,partyA,partyB,summary,priority,body,side\ncase,Civil,"Lane, Inc. v. Bell",Lane,Bell,Disputed bill,Standard,,\nrecord,,History,,,,,"Line one\nLine ""two""",Court'});
+ assert.equal(csvImported.created,true);
+ assert.equal((await getDoc(doc(owner.db,'cases',csvImported.id))).data().title,'Lane, Inc. v. Bell');
+ await assert.rejects(setDoc(doc(owner.db,'caseImportReceipts','fake'),{caseId:imported.id}));
+ console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, automatic and recovered mandatory capital review, TXT/CSV case import with motion ruling, cascading higher-court mandate and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}
