@@ -4,7 +4,7 @@ import {MemoryDB} from './memory-firestore.mjs';
 import {createAppellateService,appealable,majority,panelFor,recordItem} from '../functions/src/appellateService.js';
 import {makeCase} from '../functions/src/domain.js';
 import {revisionSnapshot,authorFor,canAmend} from '../functions/src/paperwork.js';
-import {verdictDirectiveText,validateAppellateSentencing,activeAppellateVerdict,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
+import {verdictDirectiveText,dismissalReopenText,validateAppellateSentencing,activeAppellateVerdict,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 import {eligibleClosingInstrument} from '../functions/src/administrationService.js';
 import {opinionSections,reviewCurrent} from '../functions/src/appellateReview.js';
 import {trialState,validateTrialInstrument,validateTrialClosure} from '../functions/src/trialDecisions.js';
@@ -293,5 +293,63 @@ test('reversing a whole-case dismissal reopens the trial without overwriting his
    assert.equal(prior.supersededById,m.id);assert.equal(trial.status,'Under advisement');assert.equal(trial.awaitingSentencing,false);
    assert.doesNotThrow(()=>validateTrialInstrument({templateId:'civil-verdict'},c,[prior]));
   }else{assert.equal(prior.supersededById,undefined);assert.equal(trial.status,'Closed');assert.throws(()=>validateTrialInstrument({templateId:'civil-verdict'},c,[prior]),/issued dismissal/)}
+ }
+});
+
+function dismissalFixture(type='Criminal'){
+ const f=fixture(type);const {db,c,d}=f;
+ const dismissal={...d,templateId:'case-dismissal',title:'Order dismissing case',disposition:'Dismissed with prejudice',body:'ORIGINAL DISMISSAL',sections:{s1:'Original proceedings',s2:'Procedural defect',s3:'Findings',s4:'The case '+c.number+' is dismissed with prejudice.',s5:'Review closure.'}};
+ db.data.set('caseDocuments/'+d.id,dismissal);return {...f,dismissal};
+}
+test('already issued Modified dismissal mandate can safely reopen the case once with confirmation',async()=>{
+ const f=dismissalFixture(),{db,c,d,dismissal,service,get,publish}=f,{id,opinion}=await readyVerdictAppeal(f,'Modified');
+ const m=await publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s2:'Reopen for new ruling',s3:'Set aside dismissal.'}});
+ const original=get('caseDocuments',m.id);
+ assert.equal(get('caseDocuments',d.id).supersededById,undefined);
+ await assert.rejects(service.applyIssuedDismissalMandate({caseId:id,confirm:false}));
+ await assert.rejects(async()=>service.applyIssuedDismissalMandate({caseId:id,confirm:true},'outsider'));
+ db.data.set('cases/'+c.number,{...get('cases',c.number),remandMandateId:'later'});
+ await assert.rejects(service.applyIssuedDismissalMandate({caseId:id,confirm:true}),/no longer open/);
+ db.data.set('cases/'+c.number,{...get('cases',c.number),remandMandateId:m.id});
+ const r=await service.applyIssuedDismissalMandate({caseId:id,confirm:true});
+ assert.deepEqual(await service.applyIssuedDismissalMandate({caseId:id,confirm:true}),r);
+ assert.equal(get('caseDocuments',d.id).supersededById,m.id);
+ assert.equal(get('caseDocuments',d.id).body,dismissal.body);
+ assert.deepEqual(get('caseDocuments',m.id),original);
+ assert.equal(get('appeals',id).dismissalImplementation.priorDismissalId,d.id);
+ assert.equal(get('cases',c.number).awaitingSentencing,false);
+ assert.doesNotThrow(()=>validateTrialInstrument({templateId:'criminal-verdict',disposition:'Not guilty'},get('cases',c.number),[get('caseDocuments',d.id)]));
+ await assert.rejects(service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,confirm:true}),/already been implemented/);
+});
+test('future Modified dismissal mandate implements an expressly recorded reopening direction atomically',async()=>{
+ const f=dismissalFixture('Civil'),{c,d,service,get,publish}=f,{id,opinion}=await readyVerdictAppeal(f,'Modified');
+ await service.configureDismissalReopen({caseId:id,confirm:true});
+ assert.equal(get('appeals',id).dismissalReopen,true);
+ await assert.rejects(publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s3:'Missing direction'}}),/binding dismissal direction/);
+ const m=await publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s3:dismissalReopenText(d.documentNumber,c.number)}});
+ assert.equal(get('caseDocuments',d.id).supersededById,m.id);
+ assert.equal(get('cases',c.number).status,'Under advisement');
+ assert.equal(get('appeals',id).dismissalImplementation.mandateId,m.id);
+});
+test('penal dismissal can be replaced by a binding verdict, including a legacy Modified mandate',async()=>{
+ for(const legacy of [false,true]){
+  const f=dismissalFixture(),{c,d,dismissal,service,get,publish}=f,{id,opinion}=await readyVerdictAppeal(f,'Modified');
+  if(!legacy)await service.configureVerdictDirection({caseId:id,...guiltyDirection,confirm:true});
+  const m=await publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s3:legacy?'Enter the specified guilty verdict.':verdictDirectiveText(guiltyDirection,c.number)}});
+  if(legacy)await service.applyIssuedVerdictMandate({caseId:id,...guiltyDirection,confirm:true});
+  const trial=get('cases',c.number),effect=get('appeals',id).verdictImplementation,prior=get('caseDocuments',d.id),current=get('caseDocuments',effect.verdictId);
+  assert.equal(trial.awaitingSentencing,true);assert.equal(trial.status,'Under advisement');
+  assert.equal(current.disposition,'Guilty');assert.equal(prior.supersededById,current.id||effect.verdictId);assert.equal(prior.body,dismissal.body);
+  assert.equal(trial.remandMandateId,m.id);
+  await assert.rejects(service.applyIssuedDismissalMandate({caseId:id,confirm:true}),/replacement verdict/);
+ }
+});
+test('affirmed dismissal and later or competing trial decisions cannot be overridden by dismissal implementation',async()=>{
+ for(const outcome of ['Affirmed','Modified']){
+  const f=dismissalFixture(),{db,c,d,service,get,publish}=f,{id,opinion}=await readyVerdictAppeal(f,outcome);
+  await publish(id,'appellate-mandate',{sections:{s1:opinion.documentNumber,s3:outcome}});
+  if(outcome==='Modified')db.data.set('caseDocuments/new-verdict',{...d,id:'new-verdict',disposition:'Guilty'});
+  await assert.rejects(service.applyIssuedDismissalMandate({caseId:id,confirm:true}));
+  assert.equal(get('caseDocuments',d.id).supersededById,undefined);
  }
 });

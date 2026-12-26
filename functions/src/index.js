@@ -39,7 +39,7 @@ const litigation=createLitigationService({db,ownerRef,configRef,now,audit,notice
 const appellate=createAppellateService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed,saveRevision});
 const administration=createAdministrationService({db,ownerRef,configRef,now,audit,notice,input,required,assertOwner,identifier,signed});
 export const {createChambersTask,resolveChambersTask,createComplianceItem,reviewComplianceItem}=administration;
-export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate}=appellate;
+export const {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate}=appellate;
 export const {configureSimulation,generateSimulatedCases,addCaseMaterial,createCaseDeadline,resolveCaseDeadline,resolveCaseOffer,startHearing,hearingAction}=litigation;
 export const processSimulationEvents=signed(async(_data,uid)=>{const result=await litigation.process(uid);return {...result,appellateBriefs:await appellate.processDue(uid)};});
 export const session = signed(async(_data,uid)=>{
