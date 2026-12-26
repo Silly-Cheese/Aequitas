@@ -125,10 +125,14 @@ try{
  assert.equal((await getDoc(doc(owner.db,'cases',dismissedCase))).data().closingDecisionId,dismissal.id);
  const dismissalAppeal=await owner.call('fileAppeal',{caseId:dismissedCase,decisionId:dismissal.id,side:'partyA',standard:'De novo',issues:'Was dismissal justified?',relief:'Reverse dismissal and return for further proceedings.'});
  await owner.call('generateAppellateBrief',{caseId:dismissalAppeal.caseId});await owner.call('generateAppellateBrief',{caseId:dismissalAppeal.caseId});
- await owner.call('submitAppeal',{caseId:dismissalAppeal.caseId,note:'Submitted on both briefs.'});await owner.call('recordPanelVotes',{caseId:dismissalAppeal.caseId,votes:['Reversed','Reversed','Reversed']});
- const dismissalOpinion=await issueIn(dismissalAppeal.caseId,'appellate-opinion','demo-dismissal-appeal-opinion',{s5:'Reverse dismissal and reopen the case.'},'Reversed');
+ await owner.call('submitAppeal',{caseId:dismissalAppeal.caseId,note:'Submitted on both briefs.'});await owner.call('recordPanelVotes',{caseId:dismissalAppeal.caseId,votes:['Modified','Modified','Modified']});
+ const dismissalOpinion=await issueIn(dismissalAppeal.caseId,'appellate-opinion','demo-dismissal-appeal-opinion',{s5:'Modify the ruling by setting aside dismissal and reopen the case.'},'Modified');
  await owner.call('designatePublication',{caseId:dismissalAppeal.caseId,publication:'Unpublished'});
- const dismissalMandate=await issueIn(dismissalAppeal.caseId,'appellate-mandate','demo-dismissal-appeal-mandate',{s1:dismissalOpinion.doc.documentNumber,s2:'Set aside the dismissal.',s3:'Reversed for further proceedings.'});
+ const dismissalMandate=await issueIn(dismissalAppeal.caseId,'appellate-mandate','demo-dismissal-appeal-mandate',{s1:dismissalOpinion.doc.documentNumber,s2:'Set aside the dismissal.',s3:'Set aside dismissal for further proceedings.'});
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',dismissal.id))).data().supersededById,undefined);
+ await assert.rejects(owner.call('applyIssuedDismissalMandate',{caseId:dismissalAppeal.caseId,confirm:false}));
+ const repaired=await owner.call('applyIssuedDismissalMandate',{caseId:dismissalAppeal.caseId,confirm:true});
+ assert.deepEqual(await owner.call('applyIssuedDismissalMandate',{caseId:dismissalAppeal.caseId,confirm:true}),repaired);
  assert.equal((await getDoc(doc(owner.db,'caseDocuments',dismissal.id))).data().supersededById,dismissalMandate.id);
  assert.equal((await getDoc(doc(owner.db,'cases',dismissedCase))).data().status,'Under advisement');
  const revivedVerdict=await issueIn(dismissedCase,'criminal-verdict','demo-dismissal-reopened-acquittal',{s1:'Controlling mandate: '+dismissalMandate.doc.documentNumber,s3:'Count 1 | Fictional charge | Not guilty'},'Not guilty');
