@@ -7,6 +7,7 @@ import {revisionSnapshot,authorFor,canAmend} from '../functions/src/paperwork.js
 import {verdictDirectiveText,validateAppellateSentencing,activeAppellateVerdict,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 import {eligibleClosingInstrument} from '../functions/src/administrationService.js';
 import {opinionSections,reviewCurrent} from '../functions/src/appellateReview.js';
+import {trialState,validateTrialInstrument,validateTrialClosure} from '../functions/src/trialDecisions.js';
 function fixture(type='Civil',priorDisposition='Not guilty'){
  const db=new MemoryDB(),uid='owner',ownerRef=db.doc('system/owner'),configRef=db.doc('system/config');
  const cfg={judgeName:'Judge Test',simulationDate:'2027-02-01',nextCaseSequence:2,nextDocumentSequence:2,nextPrecedentSequence:1,automationEnabled:true};
@@ -235,4 +236,45 @@ test('structured appeal: issue-specific briefs, oral minutes, certified referenc
  assert.equal(get('appeals',id).stage,'Mandate issued');
  assert.equal(get('cases',c.number).status,'Closed');
  assert.equal(get('caseDocuments',d.id).body,'ORIGINAL FINDING');
+});
+
+async function sentencingAppeal(outcome){
+ const f=fixture('Criminal','Guilty'),{db,c,d,service}=f;
+ const s={...d,id:'sentence-1',templateId:'sentencing',title:'Judgment of sentence',type:'Sentencing order',documentNumber:'DOC-2027-000091',disposition:'',body:'Original sentence',sections:{s1:'Controlling verdict: '+d.documentNumber,s2:'Reasons',s3:'Sentence'}};
+ db.data.set('caseDocuments/'+s.id,s);
+ const ready=await readyVerdictAppeal({...f,file:()=>service.fileAppeal({caseId:c.number,decisionId:s.id,side:'partyB',issues:'Review sentence.',standard:'De novo',relief:'New sentence.'})},outcome);
+ return {...f,s,...ready};
+}
+test('a new reversed sentencing mandate sets aside only the sentence and enables a new linked sentence',async()=>{
+ const {db,c,d,s,id,mandate,get,service}=await sentencingAppeal('Reversed');
+ const original=get('caseDocuments',d.id);
+ db.data.set('complianceItems/open',{caseId:c.number,orderId:s.id,status:'Open'});
+ await assert.rejects(mandate(),/outstanding compliance/);
+ db.data.set('complianceItems/open',{caseId:c.number,orderId:s.id,status:'Satisfied'});
+ const m=await mandate(),trial=get('cases',c.number),prior=get('caseDocuments',s.id);
+ assert.equal(prior.supersededById,m.id);assert.equal(prior.body,s.body);assert.deepEqual(get('caseDocuments',d.id),original);
+ assert.equal(trial.awaitingSentencing,true);assert.equal(trial.status,'Under advisement');assert.equal(get('appeals',id).sentenceImplementation.priorSentenceId,s.id);
+ const docs=[original,prior],state=trialState(trial,docs);
+ assert.equal(state.needsSentence,true);assert.equal(state.sentence,null);
+ assert.throws(()=>validateTrialInstrument({templateId:'sentencing',sections:{s1:d.documentNumber}},trial,docs),/resentencing mandate/);
+ const newSentence={...s,id:'new-sentence',documentNumber:'DOC-2027-000099',sections:{s1:d.documentNumber+' Mandate '+m.documentNumber}};
+ assert.doesNotThrow(()=>validateTrialInstrument(newSentence,trial,docs));
+ assert.throws(()=>validateTrialClosure(trial,docs,s.id),/current guilty verdict/);
+ assert.doesNotThrow(()=>validateTrialClosure(trial,[...docs,newSentence],newSentence.id));
+ assert.throws(()=>validateTrialInstrument({...d,supersedesId:d.id},trial,docs),/Only the sentence/);
+ await assert.rejects(async()=>service.applyIssuedSentenceMandate({caseId:id,confirm:true},'outsider'));
+});
+test('already issued sentencing remand has a guarded one-time implementation and retains the original mandate',async()=>{
+ const {db,c,d,s,id,mandate,get,service}=await sentencingAppeal('Remanded');
+ const m=await mandate(),priorMandate=get('caseDocuments',m.id);
+ assert.equal(get('caseDocuments',s.id).supersededById,undefined);
+ await assert.rejects(service.applyIssuedSentenceMandate({caseId:id,confirm:false}));
+ db.data.set('cases/'+c.number,{...get('cases',c.number),remandMandateId:'later'});
+ await assert.rejects(service.applyIssuedSentenceMandate({caseId:id,confirm:true}),/no longer open/);
+ db.data.set('cases/'+c.number,{...get('cases',c.number),remandMandateId:m.id});
+ const result=await service.applyIssuedSentenceMandate({caseId:id,confirm:true});
+ assert.deepEqual(await service.applyIssuedSentenceMandate({caseId:id,confirm:true}),result);
+ assert.equal(get('caseDocuments',s.id).supersededById,m.id);
+ assert.equal(get('caseDocuments',d.id).supersededById,undefined);
+ assert.deepEqual(get('caseDocuments',m.id),priorMandate);
 });

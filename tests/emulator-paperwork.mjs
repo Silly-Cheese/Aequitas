@@ -122,6 +122,28 @@ try{
  const ordinarySentence=await issueIn(ordinary,'sentencing','demo-ordinary-sentence-001',{s1:'Controlling verdict: '+ordinaryVerdict.doc.documentNumber,s3:'Count 1: fictional supervision; Count 2 not sentenced.'});
  assert.equal((await getDoc(doc(owner.db,'cases',ordinary))).data().awaitingSentencing,false);
  await owner.call('updateCaseStatus',{caseId:ordinary,status:'Closed',reason:'Sentence issued',closingDecisionId:ordinarySentence.id});
+ // A sentence-only reversal retains the conviction and immediately opens a new sentence.
+ const sentenceCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Sentencing demo',summary:'Fictional sentence appeal.',partyA:'State',partyB:'Respondent',priority:'Standard'})).id;
+ const sentenceVerdict=await issueIn(sentenceCase,'criminal-verdict','demo-sentence-source-verdict',{s1:'Count 1: fictional charge',s3:'Count 1 | Fictional charge | Guilty'},'Guilty');
+ const appealedSentence=await issueIn(sentenceCase,'sentencing','demo-sentence-source-order',{s1:'Controlling verdict: '+sentenceVerdict.doc.documentNumber,s3:'Fictional supervision.'});
+ await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Sentence issued',closingDecisionId:appealedSentence.id});
+ const sentenceAppeal=await owner.call('fileAppeal',{caseId:sentenceCase,decisionId:appealedSentence.id,side:'partyB',issues:'Review the sentence.',standard:'De novo',relief:'Set aside and resentence.'});
+ await owner.call('generateAppellateBrief',{caseId:sentenceAppeal.caseId});
+ await owner.call('generateAppellateBrief',{caseId:sentenceAppeal.caseId});
+ await owner.call('submitAppeal',{caseId:sentenceAppeal.caseId,note:'Submitted on the briefs.'});
+ await owner.call('recordPanelVotes',{caseId:sentenceAppeal.caseId,votes:['Reversed','Reversed','Reversed']});
+ const sentenceOpinion=await issueIn(sentenceAppeal.caseId,'appellate-opinion','demo-sentence-appeal-opinion',{s5:'Reverse the sentence, preserve the verdict and return for resentencing.'},'Reversed');
+ await owner.call('designatePublication',{caseId:sentenceAppeal.caseId,publication:'Unpublished'});
+ const sentenceMandate=await issueIn(sentenceAppeal.caseId,'appellate-mandate','demo-sentence-appeal-mandate',{s1:sentenceOpinion.doc.documentNumber,s2:'Set aside the sentence and resentence under the same verdict.',s3:'Reversed and returned for resentencing.'});
+ const reopened=(await getDoc(doc(owner.db,'cases',sentenceCase))).data();
+ assert.equal(reopened.awaitingSentencing,true);assert.equal(reopened.status,'Under advisement');
+ assert.equal((await getDoc(doc(owner.db,'caseDocuments',appealedSentence.id))).data().supersededById,sentenceMandate.id);
+ assert.ok(!(await getDoc(doc(owner.db,'caseDocuments',sentenceVerdict.id))).data().supersededById);
+ await assert.rejects(other.call('applyIssuedSentenceMandate',{caseId:sentenceAppeal.caseId,confirm:true}));
+ const replacement=await issueIn(sentenceCase,'sentencing','demo-replacement-sentence',{s1:'Controlling verdict: '+sentenceVerdict.doc.documentNumber+' · Mandate '+sentenceMandate.doc.documentNumber,s3:'Count 1: replacement fictional supervision.'});
+ assert.equal((await getDoc(doc(owner.db,'cases',sentenceCase))).data().awaitingSentencing,false);
+ await owner.call('updateCaseStatus',{caseId:sentenceCase,status:'Closed',reason:'Replacement sentence issued',closingDecisionId:replacement.id});
+
  for(const type of ['Family','Probate']){
   const id=(await owner.call('createCase',{type,courtId:'district',title:'In re '+type+' demo',summary:'Fictional petition.',partyA:'Applicant',partyB:'Interested party',priority:'Standard'})).id;
   const decision=await issueIn(id,type==='Family'?'family-determination':'probate-determination','demo-special-'+type.toLowerCase()+'-001',{},'For claimant');
