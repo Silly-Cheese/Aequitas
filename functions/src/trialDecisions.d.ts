@@ -8,4 +8,11 @@ export function currentRecords(c:CaseRecord,docs:DocumentRecord[],template:strin
 export function trialState(c:CaseRecord,docs:DocumentRecord[]):{verdict:DocumentRecord|null;sentence:DocumentRecord|null;conflict:boolean;hasSentence:boolean;needsSentence:boolean};
 export function referencesVerdict(sentence:DocumentRecord,verdict:DocumentRecord):boolean;
 export function verdictCounts(verdict:DocumentRecord|null):{number:number;label:string;result:'Guilty'|'Not guilty'}[];
-export function sentenceTotals(terms:{custody:string;supervision:string;fine:string;restitution:string}[],mode:string,credit:string,municipal?:boolean):{custody:number;supervision:number;credit:number;remaining:number;fine:number;restitution:number};
+export const SENTENCE_KINDS:readonly ['Fixed term','Life imprisonment (parole eligible)','Life imprisonment (without parole)','Death penalty'];
+export type SentenceKind=typeof SENTENCE_KINDS[number];
+export const SPECIAL_SENTENCE_CONFIRMATION:string;
+export function sentenceKind(term:{custodyKind?:string}):SentenceKind;
+export function controllingCustody(kinds:string[]):SentenceKind;
+export function sentenceDispositionLine(label:string,kind:string):string;
+export function controllingCustodyLine(kind:string):string;
+export function sentenceTotals(terms:{custody:string;supervision:string;fine:string;restitution:string;custodyKind?:SentenceKind}[],mode:string,credit:string,municipal?:boolean):{kind:SentenceKind;custody:number|null;supervision:number;credit:number;remaining:number|null;fixedCustody:number;fixedRemaining:number;fine:number;restitution:number};
