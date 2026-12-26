@@ -1,7 +1,7 @@
 import {HttpsError} from 'firebase-functions/v2/https';
 import {advanceDate,bounded,makeCase} from './domain.js';
 import {authorFor,documentNumber,isPendingMotion,templateFor,validateDraft} from './paperwork.js';
-import {VERDICT_CHANGE_OUTCOMES,VERDICT_DISPOSITIONS,requiresSentencing,verdictDirectiveText} from './verdictMandate.js';
+import {VERDICT_CHANGE_OUTCOMES,VERDICT_DISPOSITIONS,requiresSentencing,verdictDirectiveText,dismissalReopenText} from './verdictMandate.js';
 
 import {referencesVerdict,TRIAL_ENDING_TEMPLATES} from './trialDecisions.js';
 import {REVIEW_STANDARDS,normalizeIssueList,issueQuestions,issueStandards,issueRelief,normalizeArgument,argumentText,normalizeAppealReview,validateReviewedOpinion,simulatedBrief} from './appellateReview.js';
@@ -148,12 +148,13 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
  }
  async function prepareVerdictChange(tx,a,source,op,direction,{legacyMandateId=null}={}){
   checkDirectionOutcome(a,op);
-  if(!['Criminal','Municipal'].includes(source.type)||!['district','municipal'].includes(source.courtId)||source.number!==a.sourceCaseId)fail('A verdict-changing direction must concern a direct appeal of a criminal or municipal verdict.');
+  if(!['Criminal','Municipal'].includes(source.type)||!['district','municipal'].includes(source.courtId)||source.number!==a.sourceCaseId)fail('A verdict-changing direction must concern a direct appeal of a criminal or municipal verdict or dismissal.');
   if(legacyMandateId&&(source.remandMandateId!==legacyMandateId||source.remandFromId!==a.caseId||source.status==='Closed'))fail('The originating case is no longer open under this mandate. Review later proceedings before attempting a verdict change.');
   const [records,obligations,otherAppeals]=await Promise.all([tx.get(query('caseDocuments',source.number)),tx.get(query('complianceItems',source.number)),tx.get(db.collection('appeals').where('sourceCaseId','==',source.number))]);
   const priorSnap=records.docs.find(x=>x.id===a.sourceDecisionId),prior=priorSnap&&{...priorSnap.data(),id:priorSnap.id};
-  if(!prior||prior.templateId!=='criminal-verdict'||prior.caseId!==source.number||prior.state!=='Issued'||prior.supersededById||!Number.isInteger(prior.version)||prior.documentNumber!==a.sourceDecisionNumber)fail('The appealed criminal verdict is no longer the current issued trial verdict.');
-  if(!VERDICT_DISPOSITIONS.includes(prior.disposition))fail('The appealed verdict does not have a recognized disposition.');
+  if(!prior||!['criminal-verdict','case-dismissal'].includes(prior.templateId)||prior.caseId!==source.number||prior.state!=='Issued'||prior.supersededById||!Number.isInteger(prior.version)||prior.documentNumber!==a.sourceDecisionNumber)fail('The appealed decision is no longer the current issued trial decision.');
+  if(prior.templateId==='case-dismissal')await prepareDismissalReversal(tx,a,source,op,prior,{legacyMandateId});
+  else if(!VERDICT_DISPOSITIONS.includes(prior.disposition))fail('The appealed verdict does not have a recognized disposition.');
   if(prior.disposition===direction.disposition&&direction.disposition!=='Mixed verdict')fail('Choose a different verdict from the one under review.');
   if(otherAppeals.docs.some(x=>x.id!==a.caseId&&x.data().stage!=='Mandate issued'))fail('Resolve the other active appellate review of this case first.');
   const current=records.docs.filter(x=>x.data().state==='Issued'&&!x.data().supersededById);
@@ -175,6 +176,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
    audit(tx,uid,cfg.simulationDate,'Appellate verdict direction cleared','The mandate will use the ordinary remand workflow.',id);
    return {ok:true};
   }
+  if(a.dismissalReopen)fail('Clear the recorded dismissal reopening direction before directing a verdict.');
   const direction=readDirection(data),[source,op]=await Promise.all([read(tx,'cases',a.sourceCaseId),read(tx,'caseDocuments',a.opinionId)]);
   await prepareVerdictChange(tx,a,source,op,direction);
   tx.update(ref('appeals',id),{verdictDirective:direction});
@@ -186,7 +188,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   const needsSentence=requiresSentencing(direction.disposition),author=mandate.signature?.name;
   if(!author||!mandate.signature?.date||mandate.signature.revision!==mandate.revision)fail('The controlling mandate must bear its recorded simulated judicial signature.');
   const v=input(()=>validateDraft({title:'Appellate-directed criminal verdict',authorRole:'judge',disposition:direction.disposition,sections:{
-   s1:'Prior verdict '+prior.documentNumber+' in '+source.number+'. '+(prior.sections?.s1||'Refer to the original charge record.').slice(0,11000),
+   s1:'Prior '+(prior.templateId==='case-dismissal'?'dismissal':'verdict')+' '+prior.documentNumber+' in '+source.number+'. '+(prior.sections?.s1||'Refer to the original charge record.').slice(0,11000),
    s2:'Entered by authority of appellate opinion '+op.documentNumber+' and mandate '+mandate.documentNumber+' ('+op.disposition+'). The appellate direction, rather than a new trial finding, controls the verdict. Original records remain preserved.',
    s3:verdictDirectiveText(direction,source.number),
    s4:(needsSentence?'Sentencing is pending. The originating case is reopened for sentencing under mandate ':'No sentencing is authorized. The originating case may be concluded using this verdict under mandate ')+mandate.documentNumber+'.'
@@ -213,6 +215,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
  }
  const applyIssuedVerdictMandate=signed(async(data,uid)=>db.runTransaction(async tx=>{
   const cfg=await context(tx,uid),id=identifier(data.caseId),a=await read(tx,'appeals',id),direction=readDirection(data);
+  if(a.dismissalImplementation)fail('The dismissal mandate has already been implemented. Enter the next decision in the reopened case.');
   if(a.verdictImplementation){
    if(a.verdictImplementation.disposition!==direction.disposition||a.verdictImplementation.details!==direction.details)fail('This mandate already has an implemented verdict direction.');
    return {caseId:a.sourceCaseId,verdictId:a.verdictImplementation.verdictId,verdictNumber:a.verdictImplementation.verdictNumber,awaitingSentencing:a.verdictImplementation.sentencingRequired};
@@ -272,10 +275,13 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
  }));
  // A reversing mandate concerning the whole-case dismissal nullifies the order,
  // not the historical record. The trial court can decide the returned matter.
- async function prepareDismissalReversal(tx,a,source,op,reviewed){
+ async function prepareDismissalReversal(tx,a,source,op,reviewed,{legacyMandateId=null}={}){
   checkDirectionOutcome(a,op);
+  if(source.number!==a.sourceCaseId||!['district','municipal'].includes(source.courtId))fail('Use a direct appeal of a trial dismissal.');
+  if(legacyMandateId&&(source.remandMandateId!==legacyMandateId||source.remandFromId!==a.caseId||source.status==='Closed'))fail('The originating case is no longer open under this mandate. Review later proceedings first.');
   if(reviewed.caseId!==source.number||reviewed.templateId!=='case-dismissal'||reviewed.state!=='Issued'||reviewed.supersededById||reviewed.documentNumber!==a.sourceDecisionNumber||reviewed.version!==a.sourceDecisionVersion)fail('The appealed dismissal is no longer the exact current issued order.');
-  const [records,certified,appeals]=await Promise.all([tx.get(query('caseDocuments',source.number)),tx.get(db.collection('appealRecordItems').where('appealId','==',a.caseId)),tx.get(db.collection('appeals').where('sourceCaseId','==',source.number))]);
+  const [records,certified,appeals,hearings]=await Promise.all([tx.get(query('caseDocuments',source.number)),tx.get(db.collection('appealRecordItems').where('appealId','==',a.caseId)),tx.get(db.collection('appeals').where('sourceCaseId','==',source.number)),tx.get(query('hearings',source.number))]);
+  if(hearings.docs.some(x=>x.data().state!=='Concluded'))fail('Conclude any active courtroom session before implementing this dismissal mandate.');
   if(records.docs.some(x=>x.id!==a.sourceDecisionId&&x.data().state==='Issued'&&!x.data().supersededById&&TRIAL_ENDING_TEMPLATES.includes(x.data().templateId)))fail('A competing trial decision exists. Review the originating record before reversing the dismissal.');
   if(!certified.docs.some(x=>x.data().collection==='caseDocuments'&&x.data().sourceId===a.sourceDecisionId&&x.data().version===reviewed.version))fail('The dismissal does not match the certified appellate record.');
   if(appeals.docs.some(x=>x.id!==a.caseId&&x.data().stage!=='Mandate issued'))fail('Resolve the other active appeal before reversing the dismissal.');
@@ -286,14 +292,42 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   if(!author||!mandate.signature?.date||mandate.signature.revision!==mandate.revision)fail('The controlling mandate must have its recorded simulated judicial signature.');
   const old={...prior,version:prior.version+1,updatedDate:day,supersededById:mandate.id,supersededByMandateId:mandate.id};
   const {id,...fields}=old;
-  tx.update(ref('caseDocuments',id),{...fields,updatedAt:now()});saveRevision(tx,old,'Dismissal reversed by appellate mandate',day,author,mandate.documentNumber);
+  tx.update(ref('caseDocuments',id),{...fields,updatedAt:now()});saveRevision(tx,old,'Dismissal set aside by appellate mandate',day,author,mandate.documentNumber);
   const detail='Dismissal '+prior.documentNumber+' set aside by mandate '+mandate.documentNumber+'. The originating case is reopened for further proceedings; no verdict or sentence is entered.';
-  tx.update(ref('cases',source.number),{status:'Under advisement',awaitingSentencing:false,updatedAt:now()});
-  clerk(tx,source.number,day,'Dismissal reversed on appeal',detail);
-  audit(tx,uid,day,'Dismissal reversed by appellate mandate',detail,source.number);
-  notice(tx,day,'Dismissal reversed: '+source.number,detail,source.number);
+  const effect={appealId:a.caseId,mandateId:mandate.id,mandateNumber:mandate.documentNumber,priorDismissalId:prior.id,priorDismissalNumber:prior.documentNumber,date:day};
+  tx.update(ref('appeals',a.caseId),{dismissalImplementation:effect});
+  tx.update(ref('cases',source.number),{status:'Under advisement',awaitingSentencing:false,updatedDate:day,updatedAt:now(),closedDate:null,closingDecisionId:null,closingDecisionNumber:null,remandFromId:a.caseId,remandMandateId:mandate.id});
+  clerk(tx,source.number,day,'Dismissal set aside on appeal',detail);
+  audit(tx,uid,day,'Dismissal set aside by appellate mandate',detail,source.number);
+  notice(tx,day,'Dismissal set aside: '+source.number,detail,source.number);
   return {caseId:source.number,awaitingSentencing:false};
  }
+ // An ambiguous disposition (e.g. Modified) does not by itself vacate a dismissal.
+ // The player confirms the precise effect of the fictional opinion or existing mandate.
+ const configureDismissalReopen=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),id=identifier(data.caseId),a=await read(tx,'appeals',id);
+  if(a.stage!=='Opinion issued'||!a.opinionId||a.mandateId)fail('Record the dismissal direction before issuing the mandate.');
+  if(data.clear===true){tx.update(ref('appeals',id),{dismissalReopen:false});return {ok:true};}
+  if(data.confirm!==true)invalid('Confirm that the appellate opinion sets aside the dismissal.');
+  if(a.verdictDirective)fail('Clear the binding verdict direction before recording a reopening direction.');
+  const [source,op,prior]=await Promise.all([read(tx,'cases',a.sourceCaseId),read(tx,'caseDocuments',a.opinionId),read(tx,'caseDocuments',a.sourceDecisionId)]);
+  await prepareDismissalReversal(tx,a,source,op,prior);
+  tx.update(ref('appeals',id),{dismissalReopen:true});
+  audit(tx,uid,cfg.simulationDate,'Dismissal reopening direction recorded',a.sourceDecisionNumber,id);
+  return {ok:true};
+ }));
+ const applyIssuedDismissalMandate=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),id=identifier(data.caseId),a=await read(tx,'appeals',id);
+  if(data.confirm!==true)invalid('Confirm that the issued mandate sets aside the dismissal.');
+  if(a.verdictImplementation)fail('A replacement verdict has already been entered under this mandate.');
+  if(a.dismissalImplementation)return {caseId:a.sourceCaseId,awaitingSentencing:false};
+  if(a.stage!=='Mandate issued'||!a.mandateId||!a.opinionId)fail('Issue the appellate mandate first.');
+  const [source,op,stored,prior]=await Promise.all([read(tx,'cases',a.sourceCaseId),read(tx,'caseDocuments',a.opinionId),read(tx,'caseDocuments',a.mandateId),read(tx,'caseDocuments',a.sourceDecisionId)]);
+  const mandate={...stored,id:a.mandateId};
+  if(mandate.caseId!==id||mandate.templateId!=='appellate-mandate'||mandate.state!=='Issued'||mandate.supersededById||mandate.documentNumber!==a.mandateNumber||!mandate.sections?.s1?.includes(op.documentNumber))fail('The exact current issued mandate is required.');
+  const prepared=await prepareDismissalReversal(tx,a,source,op,prior,{legacyMandateId:a.mandateId});
+  return enterDismissalReversal(tx,a,mandate,source,cfg,uid,prepared);
+ }));
  // Read all dependencies before any general document lifecycle writes.
  async function preparePublication(tx,d,c,cfg){
   if(!APPEAL_TEMPLATES.includes(d.templateId))return null;
@@ -322,10 +356,13 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
    verdictChange=await prepareVerdictChange(tx,a,source,op,a.verdictDirective);
   }
   let sentenceRemand=null,dismissalReversal=null;
-  if(!verdictChange&&op.disposition==='Reversed'&&source.type!=='Appeal'){
+  if(!verdictChange&&(op.disposition==='Reversed'||a.dismissalReopen)&&source.type!=='Appeal'){
    const reviewed=await read(tx,'caseDocuments',a.sourceDecisionId);
-   if(reviewed.templateId==='sentencing'&&['Criminal','Municipal'].includes(source.type))sentenceRemand=await prepareSentenceRemand(tx,a,source,op);
-   if(reviewed.templateId==='case-dismissal')dismissalReversal=await prepareDismissalReversal(tx,a,source,op,reviewed);
+   if(op.disposition==='Reversed'&&reviewed.templateId==='sentencing'&&['Criminal','Municipal'].includes(source.type))sentenceRemand=await prepareSentenceRemand(tx,a,source,op);
+   if(reviewed.templateId==='case-dismissal'){
+    if(a.dismissalReopen&&!d.sections?.s3?.includes(dismissalReopenText(a.sourceDecisionNumber,source.number)))fail('The operative mandate must include the recorded binding dismissal direction.');
+    dismissalReversal=await prepareDismissalReversal(tx,a,source,op,reviewed);
+   }else if(a.dismissalReopen)fail('The reopening direction requires an appealed dismissal.');
   }
   return {a,op,source,deadlines,underlying,verdictChange,sentenceRemand,dismissalReversal};
  }
@@ -342,7 +379,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   tx.create(db.collection('caseClosures').doc(),{caseId:id,decisionId:d.id,decisionNumber:d.documentNumber,decisionVersion:d.version,reason:'Appellate mandate issued: '+op.disposition,date:day,judgeName:c.assignedJudgeName||cfg.judgeName,createdAt:now()});
   clerk(tx,id,day,'Certificate of appellate case closure','Mandate '+d.documentNumber+' · '+op.disposition+' · Transmitted to '+a.sourceCaseId+'.');
   for(const x of deadlines.docs)if(['Open','Overdue'].includes(x.data().status))tx.update(x.ref,{status:'Cancelled',reason:'Mandate issued.',resolvedDate:day});
-  const body=id+' · '+op.documentNumber+' · '+op.disposition+'\n'+d.body+'\nOriginal instruments are retained. '+(verdictChange?'Binding verdict direction implemented in the originating record.':further?'Further proceedings required; review the instructions before issuing any new judgment.':'No automatic change to originating disposition.');
+  const body=id+' · '+op.documentNumber+' · '+op.disposition+'\n'+d.body+'\nOriginal instruments are retained. '+(verdictChange?'Binding verdict direction implemented in the originating record.':dismissalReversal?'Dismissal set aside; the originating case is reopened.':further?'Further proceedings required; review the instructions before issuing any new judgment.':'No automatic change to originating disposition.');
   clerk(tx,a.sourceCaseId,day,'Mandate received: '+op.disposition,body);
   if(further){
    tx.update(ref('cases',a.sourceCaseId),{status:'Under advisement',updatedDate:day,closedDate:null,closingDecisionId:null,closingDecisionNumber:null,remandFromId:id,remandMandateId:d.id});
@@ -410,5 +447,5 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   tx.update(ref('cases',id),{assignedJudgeName:next,updatedDate:day});tx.create(db.collection('judicialAssignments').doc(),{caseId:id,previousJudge:prior,assignedJudge:next,reason,date:day,createdAt:now()});
   clerk(tx,id,day,'Judicial recusal and reassignment',prior+' → '+next+'\n'+reason);audit(tx,uid,day,'Judicial assignment changed',prior+' → '+next,id);return {ok:true};
  }));
- return {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,preparePublication,applyPublication,processDue};
+ return {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,preparePublication,applyPublication,processDue};
 }
