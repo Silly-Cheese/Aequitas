@@ -5,7 +5,7 @@ import {VERDICT_CHANGE_OUTCOMES,VERDICT_DISPOSITIONS,requiresSentencing,verdictD
 
 import {createHierarchyService} from './hierarchyService.js';
 import {hierarchyChangingOutcomes,hierarchyText} from './hierarchyPlan.js';
-import {referencesVerdict,TRIAL_ENDING_TEMPLATES} from './trialDecisions.js';
+import {referencesVerdict,TRIAL_ENDING_TEMPLATES,isCapitalSentence} from './trialDecisions.js';
 import {REVIEW_STANDARDS,normalizeIssueList,issueQuestions,issueStandards,issueRelief,normalizeArgument,argumentText,normalizeAppealReview,validateReviewedOpinion,simulatedBrief} from './appellateReview.js';
 export const STANDARDS=REVIEW_STANDARDS;
 export const OUTCOMES=['Affirmed','Reversed','Modified','Remanded','Dismissed','Affirmed in part'];
@@ -42,46 +42,82 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   tx.update(configRef,{nextDocumentSequence:seq+1});
   return d;
  }
- const fileAppeal=signed(async(data,uid)=>db.runTransaction(async tx=>{
-  const cfg=await context(tx,uid),day=cfg.simulationDate,sourceId=identifier(data.caseId),decisionId=identifier(data.decisionId),side=data.side;
-  if(!['partyA','partyB'].includes(side))invalid('Choose the appellant.');
-  const issueList=data.issueList===undefined?null:input(()=>normalizeIssueList(data.issueList));
-  const issues=input(()=>bounded(issueList?issueQuestions(issueList):data.issues,'Issues presented',6000)),relief=input(()=>bounded(issueList?issueRelief(issueList):data.relief,'Requested appellate relief',3000));
-  const standard=issueList?issueList[0].standard:data.standard;
-  if(!STANDARDS.includes(standard))invalid('Choose a standard of review.');
-  const [c,d,duplicate]=await Promise.all([read(tx,'cases',sourceId),read(tx,'caseDocuments',decisionId),tx.get(db.collection('appeals').where('sourceDecisionId','==',decisionId))]);
-  const court=reviewCourt(c.courtId);
+ // Read all registration dependencies before any writes. The prospective sentence
+ // snapshot is the exact issued version being committed in the same transaction.
+ async function prepareRegistration(tx,c,d,cfg,form,{mandatory=false,prospective=false,recover=false}={}){
+  const day=cfg.simulationDate,sourceId=c.number,decisionId=d.id,court=reviewCourt(c.courtId);
   if(c.hierarchyPending)fail('Complete the Supreme Court remand cycle before registering another trial appeal.');
   if(!court||!appealable(d,c))fail('Select a current issued appealable decision in the originating case.');
-  if(duplicate.docs.length)fail('This decision already has a registered appeal.');
-  const sourceAppeals=await tx.get(db.collection('appeals').where('sourceCaseId','==',sourceId));
-  if(sourceAppeals.docs.some(x=>x.data().stage!=='Mandate issued'))fail('Resolve the existing appeal of this case before registering another.');
+  const [duplicate,sourceAppeals]=await Promise.all([tx.get(db.collection('appeals').where('sourceDecisionId','==',decisionId)),tx.get(db.collection('appeals').where('sourceCaseId','==',sourceId))]);
+  if(duplicate.docs.length){
+   if(mandatory&&!prospective&&duplicate.docs.length===1&&duplicate.docs[0].data().sourceCaseId===sourceId)return {existing:{caseId:duplicate.docs[0].id,created:false}};
+   fail('This decision already has a registered appeal.');
+  }
+  if(sourceAppeals.docs.some(x=>x.data().stage!=='Mandate issued'))fail(mandatory?'Resolve the currently pending appeal before registering the mandatory capital review. A new capital sentence cannot issue without its review.':'Resolve the existing appeal of this case before registering another.');
   if(c.courtId==='appeals'){const a=await read(tx,'appeals',sourceId);if(a.opinionId!==decisionId||a.stage!=='Mandate issued')fail('The intermediate appeal must have a completed mandate.');}
   const groups=await Promise.all(['caseDocuments','dockets','hearings','hearingTranscript','evidence'].map(async n=>({n,q:await tx.get(query(n,sourceId).limit(301))})));
   if(groups.find(g=>g.n==='hearings').q.docs.some(h=>h.data().state!=='Concluded'))fail('Conclude active hearings before certifying an appellate record.');
   if(groups.some(g=>g.q.size>300))fail('The record exceeds the current 300-item review limit. No incomplete record was created.');
-  const items=groups.flatMap(g=>g.q.docs.map(s=>recordItem(g.n,s)).filter(Boolean));
-  // A further appeal also receives the previously certified underlying record, not its live replacement.
+  const items=groups.flatMap(g=>g.q.docs.map(s=>{
+   if(prospective&&g.n==='caseDocuments'){
+    if(s.id===decisionId)return recordItem(g.n,{id:s.id,data:()=>d});
+    if(d.supersedesId&&s.id===d.supersedesId){const old=s.data();return recordItem(g.n,{id:s.id,data:()=>({...old,supersededById:decisionId,version:old.version+1,updatedDate:day})});}
+   }
+   return recordItem(g.n,s);
+  }).filter(Boolean));
   if(c.courtId==='appeals'){
    const prior=await tx.get(db.collection('appealRecordItems').where('appealId','==',sourceId).limit(301));
    if(prior.size>300)fail('Prior certified record exceeds the compilation limit.');
    for(const item of prior.docs){const {appealId,position,...snapshot}=item.data();items.push({...snapshot,title:'Prior certified record · '+snapshot.title});}
   }
   if(items.length>300||Buffer.byteLength(JSON.stringify(items))>5_000_000)fail('The record exceeds the current compilation limit (300 items / 5 MB). No incomplete record was created.');
-  const appellant=side==='partyA'?c.partyA:c.partyB,respondent=side==='partyA'?c.partyB:c.partyA;
-  const title=(appellant+' v. '+respondent).slice(0,180);
-  const ap=makeCase({type:'Appeal',courtId:court,title,summary:'Review of '+c.number+' · '+d.title+' ('+d.documentNumber+').\n'+issues,partyA:appellant,partyB:respondent,priority:c.priority},day,cfg.nextCaseSequence);
+  if(!items.some(item=>item.collection==='caseDocuments'&&item.sourceId===decisionId&&item.version===d.version&&item.state==='Issued'))fail('The issued decision could not be certified. No appeal was created.');
+  const {side,issueList,issues,relief,standard}=form,appellant=side==='partyA'?c.partyA:c.partyB,respondent=side==='partyA'?c.partyB:c.partyA;
+  const ap=makeCase({type:'Appeal',courtId:court,title:(appellant+' v. '+respondent).slice(0,180),summary:(mandatory?'Mandatory capital review. ':'')+'Review of '+sourceId+' · '+d.title+' ('+d.documentNumber+').\n'+issues,partyA:appellant,partyB:respondent,priority:mandatory?'Urgent':c.priority},day,cfg.nextCaseSequence);
   const panel=panelFor(court,[d.author,d.signature?.name,c.assignedJudgeName,cfg.judgeName]);
-  const id=ap.number,noticeId=id+'-notice';
-  const filing=instrument(tx,c,cfg,noticeId,templateFor('notice-appeal'),{title:'Notice of appeal to '+(court==='supreme'?'Supreme Court':'Court of Appeals'),authorRole:side,sections:{s1:c.number+' · '+d.documentNumber+' · '+d.title+' · version '+d.version,s2:appellant+' appeals to '+court,s3:issues+'\n\nStandards of review:\n'+(issueList?issueStandards(issueList):standard)+'\n\nRelief: '+relief,s4:'Simulated service on '+respondent+'.'}},day);
+  return {c,d,ap,panel,items,form,appellant,respondent,mandatory,recover};
+ }
+ function applyRegistration(tx,p,cfg,uid){
+  if(p.existing)return p.existing;
+  const {c,d,ap,panel,items,form,appellant,respondent,mandatory,recover}=p;
+  const day=cfg.simulationDate,sourceId=c.number,decisionId=d.id,court=ap.courtId,id=ap.number,noticeId=id+'-notice',{side,issueList,issues,relief,standard}=form;
+  const title=mandatory?'Notice of mandatory capital appeal':'Notice of appeal to '+(court==='supreme'?'Supreme Court':'Court of Appeals');
+  const filing=instrument(tx,c,cfg,noticeId,templateFor('notice-appeal'),{title,authorRole:side,sections:{s1:sourceId+' · '+d.documentNumber+' · '+d.title+' · version '+d.version,s2:mandatory?'The Clerk automatically registers mandatory capital review on behalf of '+appellant+' in the fictional Court of Appeals.':appellant+' appeals to '+court,s3:issues+'\n\nStandards of review:\n'+(issueList?issueStandards(issueList):standard)+'\n\nRelief: '+relief,s4:'Simulated service on '+respondent+'.'+(mandatory?' Capital sentence subject to mandatory judicial review.':'')}},day);
   tx.create(ref('cases',id),{...ap,appealId:id,sourceCaseId:sourceId,assignedJudgeName:panel[0],attorneyAId:side==='partyA'?c.attorneyAId||'civil1':c.attorneyBId||'civil2',attorneyBId:side==='partyA'?c.attorneyBId||'civil2':c.attorneyAId||'civil1',createdAt:now(),updatedAt:now()});
-  tx.create(ref('appeals',id),{caseId:id,sourceCaseId:sourceId,sourceDecisionId:decisionId,sourceDecisionVersion:d.version,sourceDecisionNumber:d.documentNumber,sourceDecisionTitle:d.title,sourceDecisionAuthor:d.author,noticeId:filing.id,courtId:court,appellant,respondent,issues,relief,standard,...(issueList?{issueList}:{}),panelVersion:0,stage:'Opening brief',dueDate:advanceDate(day,7),filedDate:day,recordCount:items.length,panel,votes:{},briefs:{},opinionId:null,mandateId:null,publication:'Undecided',separateOpinions:[],createdAt:now()});
+  tx.create(ref('appeals',id),{caseId:id,sourceCaseId:sourceId,sourceDecisionId:decisionId,sourceDecisionVersion:d.version,sourceDecisionNumber:d.documentNumber,sourceDecisionTitle:d.title,sourceDecisionAuthor:d.author,noticeId:filing.id,courtId:court,appellant,respondent,issues,relief,standard,...(issueList?{issueList}:{}),...(mandatory?{mandatoryCapitalReview:true,registrationMode:recover?'Recovered issued sentence':'Automatic at issuance'}:{}),panelVersion:0,stage:'Opening brief',dueDate:advanceDate(day,7),filedDate:day,recordCount:items.length,panel,votes:{},briefs:{},opinionId:null,mandateId:null,publication:'Undecided',separateOpinions:[],createdAt:now()});
   for(const [i,item] of items.entries())tx.create(ref('appealRecordItems',id+'-'+String(i+1).padStart(4,'0')),{...item,appealId:id,position:i+1});
-  clerk(tx,id,day,'Certificate of appellate record','Certified snapshot of '+items.length+' record items from '+sourceId+'. Includes filed instruments, docket, transcript and exhibit status. Excludes draft/chambers records. Filing does not automatically stay the judgment.');
+  clerk(tx,id,day,'Certificate of appellate record','Certified snapshot of '+items.length+' record items from '+sourceId+'. Includes filed instruments, docket, transcript and exhibit status. Excludes draft/chambers records. '+(mandatory?'Mandatory capital review is docketed.':'Filing does not automatically stay the judgment.'));
   tx.update(configRef,{nextCaseSequence:cfg.nextCaseSequence+1});
-  audit(tx,uid,day,'Appeal registered',id+' · '+d.documentNumber,sourceId);audit(tx,uid,day,'Appellate record certified',items.length+' items · '+sourceId,id);
-  notice(tx,day,'Appeal docketed: '+id,'Opening brief due '+advanceDate(day,7)+'. No automatic stay.',id);
-  return {caseId:id};
+  audit(tx,uid,day,mandatory?'Mandatory capital appeal registered':'Appeal registered',id+' · '+d.documentNumber,sourceId);audit(tx,uid,day,'Appellate record certified',items.length+' items · '+sourceId,id);
+  notice(tx,day,mandatory?'Mandatory capital appeal docketed: '+id:'Appeal docketed: '+id,'Opening brief due '+advanceDate(day,7)+'. '+(mandatory?'Capital review is pending.':'No automatic stay.'),id);
+  if(mandatory)notice(tx,day,'Capital review registered · '+sourceId,'Appeal '+id+' reviews '+d.documentNumber+'. Opening brief due '+advanceDate(day,7)+'.',sourceId);
+  return {caseId:id,created:true};
+ }
+ async function prepareCapitalAppeal(tx,d,c,cfg,{prospective=false}={}){
+  if(c.type!=='Criminal'||c.courtId!=='district'||!isCapitalSentence(d))fail('Select a current issued capital sentence in a fictional criminal District Court case.');
+  const issueList=normalizeIssueList([
+   {question:'Does the certified record establish the fictional authority for the capital sentence, including the controlling convictions?',standard:'De novo',relief:'Review the authority and set aside any unsupported disposition.'},
+   {question:'Do the sentencing findings and record support the capital disposition, considering the stated aggravating and mitigating factors?',standard:'Clear error',relief:'Review the findings; direct appropriate further proceedings if necessary.'},
+   {question:'Were the fictional sentencing safeguards and review directions satisfied?',standard:'Abuse of discretion',relief:'Affirm, reverse, modify or remand as supported by the certified record.'}
+  ]);
+  const form={side:'partyB',issueList,issues:issueQuestions(issueList),relief:issueRelief(issueList),standard:issueList[0].standard};
+  return prepareRegistration(tx,c,d,cfg,form,{mandatory:true,prospective,recover:!prospective});
+ }
+ const recoverCapitalAppeal=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),sourceId=identifier(data.caseId),decisionId=identifier(data.decisionId);
+  const [c,d]=await Promise.all([read(tx,'cases',sourceId),read(tx,'caseDocuments',decisionId)]);
+  return applyRegistration(tx,await prepareCapitalAppeal(tx,{...d,id:decisionId},c,cfg),cfg,uid);
+ }));
+ const fileAppeal=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),sourceId=identifier(data.caseId),decisionId=identifier(data.decisionId),side=data.side;
+  const [c,record]=await Promise.all([read(tx,'cases',sourceId),read(tx,'caseDocuments',decisionId)]),d={...record,id:decisionId};
+  if(isCapitalSentence(d))return applyRegistration(tx,await prepareCapitalAppeal(tx,d,c,cfg),cfg,uid);
+  if(!['partyA','partyB'].includes(side))invalid('Choose the appellant.');
+  const issueList=data.issueList===undefined?null:input(()=>normalizeIssueList(data.issueList));
+  const issues=input(()=>bounded(issueList?issueQuestions(issueList):data.issues,'Issues presented',6000)),relief=input(()=>bounded(issueList?issueRelief(issueList):data.relief,'Requested appellate relief',3000));
+  const standard=issueList?issueList[0].standard:data.standard;
+  if(!STANDARDS.includes(standard))invalid('Choose a standard of review.');
+  return applyRegistration(tx,await prepareRegistration(tx,c,d,cfg,{side,issueList,issues,relief,standard}),cfg,uid);
  }));
  const stageBrief=(a)=>a.stage==='Opening brief'?'partyA':a.stage==='Response brief'?'partyB':null;
  function advanceBrief(tx,a,id,doc,day){
@@ -482,5 +518,5 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   tx.update(ref('cases',id),{assignedJudgeName:next,updatedDate:day});tx.create(db.collection('judicialAssignments').doc(),{caseId:id,previousJudge:prior,assignedJudge:next,reason,date:day,createdAt:now()});
   clerk(tx,id,day,'Judicial recusal and reassignment',prior+' → '+next+'\n'+reason);audit(tx,uid,day,'Judicial assignment changed',prior+' → '+next,id);return {ok:true};
  }));
- return {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate,preparePublication,applyPublication,processDue};
+ return {fileAppeal,recoverCapitalAppeal,prepareCapitalAppeal,applyRegistration,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate,preparePublication,applyPublication,processDue};
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {trialState,validateTrialInstrument,validateTrialClosure,trialVerdictPatch,decisionTemplate,verdictCounts,referencesVerdict,SENTENCE_KINDS,SPECIAL_SENTENCE_CONFIRMATION,sentenceDispositionLine,controllingCustodyLine,sentenceTotals,validateSentenceKinds} from '../functions/src/trialDecisions.js';
+import {trialState,validateTrialInstrument,validateTrialClosure,trialVerdictPatch,decisionTemplate,verdictCounts,referencesVerdict,SENTENCE_KINDS,SPECIAL_SENTENCE_CONFIRMATION,sentenceDispositionLine,controllingCustodyLine,sentenceTotals,validateSentenceKinds,isCapitalSentence} from '../functions/src/trialDecisions.js';
 import {templateFor,validateDraft} from '../functions/src/paperwork.js';
 import {eligibleClosingInstrument} from '../functions/src/administrationService.js';
 import {appealable} from '../functions/src/appellateService.js';
@@ -115,4 +115,11 @@ test('appellate-directed life and death sentencing also validates the special fi
  const d=specialSentence('Death penalty');
  assert.doesNotThrow(()=>validateTrialInstrument(d,appellateCase,[verdict]));
  assert.throws(()=>validateTrialInstrument({...d,sections:{...d.sections,s4:controllingCustodyLine('Death penalty')}},appellateCase,[verdict]),/capital-case review/);
+});
+
+test('capital review detection recognizes operative structured death sentences only, not discussion or life terms',()=>{
+ assert.equal(isCapitalSentence(specialSentence('Death penalty')),true);
+ assert.equal(isCapitalSentence(specialSentence(SENTENCE_KINDS[2])),false);
+ assert.equal(isCapitalSentence({templateId:'sentencing',title:'Death penalty discussed',sections:{s2:'Death penalty was requested and denied.',s3:'Custody: 12 months.'}}),false);
+ assert.equal(isCapitalSentence({...specialSentence('Death penalty'),templateId:'appellate-opinion'}),false);
 });
