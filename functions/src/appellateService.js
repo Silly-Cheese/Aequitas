@@ -3,6 +3,8 @@ import {advanceDate,bounded,makeCase} from './domain.js';
 import {authorFor,documentNumber,isPendingMotion,templateFor,validateDraft} from './paperwork.js';
 import {VERDICT_CHANGE_OUTCOMES,VERDICT_DISPOSITIONS,requiresSentencing,verdictDirectiveText,dismissalReopenText} from './verdictMandate.js';
 
+import {createHierarchyService} from './hierarchyService.js';
+import {hierarchyChangingOutcomes,hierarchyText} from './hierarchyPlan.js';
 import {referencesVerdict,TRIAL_ENDING_TEMPLATES} from './trialDecisions.js';
 import {REVIEW_STANDARDS,normalizeIssueList,issueQuestions,issueStandards,issueRelief,normalizeArgument,argumentText,normalizeAppealReview,validateReviewedOpinion,simulatedBrief} from './appellateReview.js';
 export const STANDARDS=REVIEW_STANDARDS;
@@ -29,6 +31,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
  const ref=(n,id)=>db.doc(n+'/'+id);
  const read=async(tx,n,id)=>required(await tx.get(ref(n,id)));
  const query=(n,id)=>db.collection(n).where('caseId','==',id);
+ const hierarchy=createHierarchyService({db,configRef,now,audit,notice,input,required,saveRevision});
  const context=async(tx,uid)=>{const [o,c]=await Promise.all([tx.get(ownerRef),tx.get(configRef)]);assertOwner(o,uid);return required(c)};
  const clerk=(tx,id,day,title,body)=>{const r=db.collection('caseDocuments').doc();tx.create(r,{caseId:id,title,body,type:'Clerk record',author:'Office of the Clerk',date:day,createdAt:now()});return r.id;};
  function instrument(tx,c,cfg,id,t,payload,day,author,issued=false){
@@ -48,6 +51,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   if(!STANDARDS.includes(standard))invalid('Choose a standard of review.');
   const [c,d,duplicate]=await Promise.all([read(tx,'cases',sourceId),read(tx,'caseDocuments',decisionId),tx.get(db.collection('appeals').where('sourceDecisionId','==',decisionId))]);
   const court=reviewCourt(c.courtId);
+  if(c.hierarchyPending)fail('Complete the Supreme Court remand cycle before registering another trial appeal.');
   if(!court||!appealable(d,c))fail('Select a current issued appealable decision in the originating case.');
   if(duplicate.docs.length)fail('This decision already has a registered appeal.');
   const sourceAppeals=await tx.get(db.collection('appeals').where('sourceCaseId','==',sourceId));
@@ -144,6 +148,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   return {disposition:data.disposition,details:input(()=>bounded(data.details,'Count-by-count verdict directed by the appellate court',4000))};
  }
  function checkDirectionOutcome(a,op){
+  if(a.hierarchyResolution||a.hierarchyParent||a.higherReview)fail('Use the current hierarchy mandate workspace instead of the superseded lower-court direction.');
   if(!VERDICT_CHANGE_OUTCOMES.includes(op.disposition)||a.outcome!==op.disposition||op.state!=='Issued'||op.supersededById||op.caseId!==a.caseId||op.templateId!=='appellate-opinion')fail('A current issued opinion directing reversal, modification, remand or partial affirmance is required.');
  }
  async function prepareVerdictChange(tx,a,source,op,direction,{legacyMandateId=null}={}){
@@ -328,6 +333,29 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   const prepared=await prepareDismissalReversal(tx,a,source,op,prior,{legacyMandateId:a.mandateId});
   return enterDismissalReversal(tx,a,mandate,source,cfg,uid,prepared);
  }));
+ // Explicit hierarchy directions may be configured before publication or applied to an exact legacy signed mandate.
+ const configureHierarchyDirection=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),id=identifier(data.caseId),a=await read(tx,'appeals',id);
+  if(a.stage!=='Opinion issued'||!a.opinionId||a.mandateId)fail('Configure the hierarchy direction after opinion issuance and before issuing the mandate.');
+  if(data.clear===true){tx.update(ref('appeals',id),{hierarchyDirective:null});return {ok:true};}
+  if(data.confirm!==true)invalid('Confirm the exact effect directed by the issued opinion.');
+  const op={...await read(tx,'caseDocuments',a.opinionId),id:a.opinionId};
+  const plan=await hierarchy.prepare(tx,a,op,data);
+  tx.update(ref('appeals',id),{hierarchyDirective:plan.directive});audit(tx,uid,cfg.simulationDate,'Hierarchy direction recorded',hierarchyText(plan.directive),id);return {ok:true};
+ }));
+ const applyIssuedHierarchyMandate=signed(async(data,uid)=>db.runTransaction(async tx=>{
+  const cfg=await context(tx,uid),id=identifier(data.caseId),a=await read(tx,'appeals',id);
+  if(data.confirm!==true)invalid('Confirm the exact effect directed by the issued mandate.');
+  if(a.hierarchyImplementation){
+   if(a.hierarchyImplementation.effect!==data.effect||a.hierarchyDirective?.details!==data.details||a.hierarchyDirective?.disposition!==(data.disposition||''))fail('This mandate already has an implemented hierarchy direction.');
+   return {...a.hierarchyImplementation,caseId:a.hierarchyImplementation.effect==='Return to Court of Appeals'?a.hierarchyImplementation.intermediateCaseId:a.hierarchyImplementation.rootCaseId};
+  }
+  if(a.stage!=='Mandate issued'||!a.mandateId||!a.opinionId)fail('Issue the controlling mandate first.');
+  const [op0,m0]=await Promise.all([read(tx,'caseDocuments',a.opinionId),read(tx,'caseDocuments',a.mandateId)]);
+  const op={...op0,id:a.opinionId},mandate={...m0,id:a.mandateId};hierarchy.validateMandate(a,op,mandate);
+  const plan=await hierarchy.prepare(tx,a,op,data,{legacy:true});
+  return hierarchy.apply(tx,plan,mandate,cfg,uid);
+ }));
  // Read all dependencies before any general document lifecycle writes.
  async function preparePublication(tx,d,c,cfg){
   if(!APPEAL_TEMPLATES.includes(d.templateId))return null;
@@ -349,14 +377,20 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   if(op.state!=='Issued'||op.supersededById||!d.sections.s1.includes(op.documentNumber))fail('Identify the exact issued opinion number in the mandate.');
   if(dockets.docs.some(x=>x.data().status==='Scheduled')||docs.docs.some(x=>isPendingMotion(x.data()))||offers.docs.some(x=>x.data().status==='Pending'))fail('Resolve pending appellate proceedings, motions and proposals before the mandate.');
   if(a.panel.some(n=>n!==a.panel[0]&&a.votes[n]!==a.majorityDisposition&&!a.separateOpinions.some(s=>s.judge===n)))fail('Enter dissenting opinions for the recorded dissenting panel members first.');
-  let underlying=null;if(source.type==='Appeal'&&['Reversed','Remanded','Affirmed in part','Modified'].includes(op.disposition))underlying=await read(tx,'appeals',source.number);
+  let hierarchyPlan=null,underlying=null;
+  const needsHierarchy=a.hierarchyParent||source.type==='Appeal'&&hierarchyChangingOutcomes.includes(op.disposition);
+  if(needsHierarchy){
+   if(!a.hierarchyDirective)fail('Record the hierarchy direction before issuing this mandate.');
+   if(!d.sections?.s3?.includes(hierarchyText(a.hierarchyDirective)))fail('Include the exact recorded binding hierarchy direction in the operative mandate.');
+   hierarchyPlan=await hierarchy.prepare(tx,a,{...op,id:a.opinionId},a.hierarchyDirective);
+  }
   let verdictChange=null;
-  if(a.verdictDirective){
+  if(!hierarchyPlan&&a.verdictDirective){
    if(!d.sections?.s3?.includes(verdictDirectiveText(a.verdictDirective,source.number)))fail('The operative mandate must include the exact recorded binding verdict direction. Return to draft and copy the direction from the Appeals workspace.');
    verdictChange=await prepareVerdictChange(tx,a,source,op,a.verdictDirective);
   }
   let sentenceRemand=null,dismissalReversal=null;
-  if(!verdictChange&&(op.disposition==='Reversed'||a.dismissalReopen)&&source.type!=='Appeal'){
+  if(!hierarchyPlan&&!verdictChange&&(op.disposition==='Reversed'||a.dismissalReopen)&&source.type!=='Appeal'){
    const reviewed=await read(tx,'caseDocuments',a.sourceDecisionId);
    if(op.disposition==='Reversed'&&reviewed.templateId==='sentencing'&&['Criminal','Municipal'].includes(source.type))sentenceRemand=await prepareSentenceRemand(tx,a,source,op);
    if(reviewed.templateId==='case-dismissal'){
@@ -364,10 +398,10 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
     dismissalReversal=await prepareDismissalReversal(tx,a,source,op,reviewed);
    }else if(a.dismissalReopen)fail('The reopening direction requires an appealed dismissal.');
   }
-  return {a,op,source,deadlines,underlying,verdictChange,sentenceRemand,dismissalReversal};
+  return {a,op,source,deadlines,underlying,verdictChange,sentenceRemand,dismissalReversal,hierarchyPlan};
  }
  function applyPublication(tx,d,c,cfg,uid,p){
-  if(!p)return;const {a,op,source,deadlines,underlying,verdictChange,sentenceRemand,dismissalReversal}=p,id=c.number,day=cfg.simulationDate;
+  if(!p)return;const {a,op,source,deadlines,underlying,verdictChange,sentenceRemand,dismissalReversal,hierarchyPlan}=p,id=c.number,day=cfg.simulationDate;
   if(d.templateId==='appellate-brief'){advanceBrief(tx,a,id,d,day);return;}
   if(d.templateId==='appellate-opinion'){
    tx.update(ref('appeals',id),{stage:'Opinion issued',opinionId:d.id,opinionNumber:d.documentNumber,outcome:d.disposition,opinionDate:day});
@@ -381,13 +415,14 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   for(const x of deadlines.docs)if(['Open','Overdue'].includes(x.data().status))tx.update(x.ref,{status:'Cancelled',reason:'Mandate issued.',resolvedDate:day});
   const body=id+' · '+op.documentNumber+' · '+op.disposition+'\n'+d.body+'\nOriginal instruments are retained. '+(verdictChange?'Binding verdict direction implemented in the originating record.':dismissalReversal?'Dismissal set aside; the originating case is reopened.':further?'Further proceedings required; review the instructions before issuing any new judgment.':'No automatic change to originating disposition.');
   clerk(tx,a.sourceCaseId,day,'Mandate received: '+op.disposition,body);
-  if(further){
+  if(further&&!hierarchyPlan){
    tx.update(ref('cases',a.sourceCaseId),{status:'Under advisement',updatedDate:day,closedDate:null,closingDecisionId:null,closingDecisionNumber:null,remandFromId:id,remandMandateId:d.id});
    // A higher-court remand is a new review cycle, not a deletion of the original appeal history.
    if(underlying)tx.update(ref('appeals',source.number),{higherReview:{caseId:id,mandateId:d.id,outcome:op.disposition,date:day}});
   }
   audit(tx,uid,day,'Mandate transmitted',d.documentNumber+' · '+op.disposition,a.sourceCaseId);
   notice(tx,day,'Appellate mandate received',body.slice(0,2500),a.sourceCaseId);
+  if(hierarchyPlan)return hierarchy.apply(tx,hierarchyPlan,d,cfg,uid);
   if(verdictChange)return enterDirectedVerdict(tx,a,op,d,source,cfg,uid,verdictChange);
   if(sentenceRemand)return enterSentenceRemand(tx,a,d,source,cfg,uid,sentenceRemand);
   if(dismissalReversal)return enterDismissalReversal(tx,a,d,source,cfg,uid,dismissalReversal);
@@ -398,7 +433,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   const dissent=a.votes[data.judge]!==a.majorityDisposition,t=templateFor(dissent?'appellate-dissent':'appellate-concurrence');
   if(data.confirm!==true)invalid('Confirm the separate opinion.');
   const text=input(()=>bounded(data.analysis,'Separate analysis',12000)),result=input(()=>bounded(data.result,'Proposed disposition',3000));
-  const d=instrument(tx,c,cfg,id+'-separate-'+a.panel.indexOf(data.judge),t,{title:t.title+' of '+data.judge,sections:{s1:a.opinionNumber,s2:text,s3:result},authorRole:'judge'},day,data.judge,true);
+  const d=instrument(tx,c,cfg,id+'-separate-'+(a.reviewCycle?'cycle-'+a.reviewCycle+'-':'')+a.panel.indexOf(data.judge),t,{title:t.title+' of '+data.judge,sections:{s1:a.opinionNumber,s2:text,s3:result},authorRole:'judge'},day,data.judge,true);
   tx.update(ref('appeals',id),{separateOpinions:[...a.separateOpinions,{judge:data.judge,type:dissent?'Dissent':'Concurrence',documentId:d.id}]});
   audit(tx,uid,day,'Separate appellate opinion issued',d.documentNumber+' · '+data.judge,id);return {documentId:d.id};
  }));
@@ -410,7 +445,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   if(data.publication==='Published'){
    if(op.sealed)fail('A sealed opinion cannot be designated as published precedent.');
    const holding=input(()=>bounded(data.holding,'Headnote and holding',6000)),seq=cfg.nextPrecedentSequence??1,citation=day.slice(0,4)+' AQ '+String(seq).padStart(3,'0');
-   tx.create(ref('precedents',id),{caseId:id,courtId:a.courtId,title:op.title,caption:a.appellant+' v. '+a.respondent,citation,sequence:seq,holding,opinionId:a.opinionId,opinionNumber:op.documentNumber,outcome:a.outcome,date:day,authorityStatus:'Current',scope:a.courtId==='supreme'?'Binding on lower courts':'Binding on trial courts; persuasive elsewhere',history:[]});
+   tx.create(ref('precedents',a.reviewCycle?id+'-cycle-'+a.reviewCycle:id),{caseId:id,courtId:a.courtId,title:op.title,caption:a.appellant+' v. '+a.respondent,citation,sequence:seq,holding,opinionId:a.opinionId,opinionNumber:op.documentNumber,outcome:a.outcome,date:day,authorityStatus:'Current',scope:a.courtId==='supreme'?'Binding on lower courts':'Binding on trial courts; persuasive elsewhere',history:[]});
    tx.update(configRef,{nextPrecedentSequence:seq+1});
   }
   tx.update(ref('appeals',id),{publication:data.publication});clerk(tx,id,day,'Publication designation',data.publication+' · '+op.documentNumber);
@@ -418,7 +453,7 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
  }));
  const treatPrecedent=signed(async(data,uid)=>db.runTransaction(async tx=>{
   const cfg=await context(tx,uid),id=identifier(data.precedentId),by=identifier(data.byId),[p,a]=await Promise.all([read(tx,'precedents',id),read(tx,'precedents',by)]);
-  if(id===by||a.date<p.date||((a.sequence??0)<=(p.sequence??0))||a.authorityStatus!=='Current'||p.authorityStatus==='Overruled'||!['Distinguished','Overruled'].includes(data.treatment))fail('Select a later current published opinion and valid treatment.');
+  if(id===by||a.date<p.date||((a.sequence??0)<=(p.sequence??0))||a.authorityStatus!=='Current'||p.authorityStatus!=='Current'||!['Distinguished','Overruled'].includes(data.treatment))fail('Select a later current published opinion and valid treatment.');
   if(data.treatment==='Overruled'&&!(a.courtId==='supreme'||p.courtId===a.courtId))fail('A lower court cannot overrule higher authority.');
   const reason=input(()=>bounded(data.reason,'Treatment analysis',3000));if(p.history.length>=50)fail('Treatment history limit reached.');
   if(p.history.some(x=>x.byId===by&&x.treatment===data.treatment))fail('Treatment already recorded.');
@@ -447,5 +482,5 @@ export function createAppellateService({db,ownerRef,configRef,now,audit,notice,i
   tx.update(ref('cases',id),{assignedJudgeName:next,updatedDate:day});tx.create(db.collection('judicialAssignments').doc(),{caseId:id,previousJudge:prior,assignedJudge:next,reason,date:day,createdAt:now()});
   clerk(tx,id,day,'Judicial recusal and reassignment',prior+' → '+next+'\n'+reason);audit(tx,uid,day,'Judicial assignment changed',prior+' → '+next,id);return {ok:true};
  }));
- return {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,preparePublication,applyPublication,processDue};
+ return {fileAppeal,generateAppellateBrief,submitAppeal,recordPanelVotes,recordAppealReview,issueSeparateOpinion,designatePublication,treatPrecedent,recordJudicialAppointment,reassignJudicialCase,configureVerdictDirection,applyIssuedVerdictMandate,applyIssuedSentenceMandate,configureDismissalReopen,applyIssuedDismissalMandate,configureHierarchyDirection,applyIssuedHierarchyMandate,preparePublication,applyPublication,processDue};
 }
