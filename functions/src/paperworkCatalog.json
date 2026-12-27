@@ -1690,5 +1690,33 @@
       }
     ],
     "closedAllowed": true
+  },
+  {
+    "id": "relief-order",
+    "title": "Final relief and implementation order",
+    "category": "Judicial order",
+    "caseTypes": [
+      "Civil",
+      "Family",
+      "Probate"
+    ],
+    "closedAllowed": true,
+    "sections": [
+      {
+        "key": "s1",
+        "label": "Controlling determination",
+        "required": true
+      },
+      {
+        "key": "s2",
+        "label": "Specific relief awarded",
+        "required": true
+      },
+      {
+        "key": "s3",
+        "label": "Findings and implementation directions",
+        "required": true
+      }
+    ]
   }
 ]
