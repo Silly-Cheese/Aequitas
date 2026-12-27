@@ -20,13 +20,15 @@ export function createCaseImportService({db,ownerRef,configRef,now,audit,notice,
    const [owner,config,prior]=await Promise.all([tx.get(ownerRef),tx.get(configRef),tx.get(receipt)]);
    assertOwner(owner,uid);const cfg=required(config),day=cfg.simulationDate;
    if(prior.exists)return {id:prior.data().caseId,created:false};
+   input(()=>{if(data.reviewedDay!==undefined&&data.reviewedDay!==day)throw Error('The simulation date changed after preview. Review the packet again before filing.');});
    const plan=input(()=>prepareCaseImport(data,day,cfg.nextCaseSequence));
    const importedIssues=plan.items.filter(x=>x.record==='issue').map(({title,description})=>({title,description}));
-   const c={...plan.case,...counselIds(plan.case),imported:true,importFormat:data.format,importedIssues},caseId=c.number;
+   const c={...plan.case,...counselIds(plan.case),imported:true,importFormat:data.format,importedIssues,...(plan.scheduleAdjustment?{importScheduleAdjustment:plan.scheduleAdjustment}:{})},caseId=c.number;
    const fileIds=new Map(plan.items.filter(x=>x.templateId).map((item,i)=>[item.key,caseId+'-import-F'+(i+1)]));
    let seq=cfg.nextDocumentSequence||1,ex=0;
    tx.create(ref('cases',caseId),{...c,createdAt:now(),updatedAt:now()});
    add(tx,'caseDocuments',{caseId,title:'Case initiation — imported packet',type:'Initial filing',body:c.summary+(importedIssues.length?'\n\nAlleged counts, claims or issues (not findings):\n'+importedIssues.map((x,i)=>(i+1)+'. '+x.title+' — '+x.description).join('\n'):''),author:'Office of the Clerk',date:day});
+   if(plan.scheduleAdjustment){const a=plan.scheduleAdjustment;const changes=plan.items.filter(x=>x.originalDate).map(x=>x.title+': '+x.originalDate+' → '+x.date);add(tx,'caseDocuments',{caseId,title:'Certificate of imported calendar adjustment',type:'Clerk record',body:'The imported schedule was moved forward '+a.days+' day(s) so the earliest event is on '+a.adjustedFirstDate+'. Original dates are retained below; the chronological intervals are unchanged. The source filing narratives have not been altered.\n\n'+changes.join('\n'),author:'Office of the Clerk',date:day});}
    for(const item of plan.items){
     const {record,...v}=item;
     if(record==='record')add(tx,'caseDocuments',{caseId,title:v.title,body:v.body,type:'Filing record',author:v.side==='Court'?'Office of the Clerk':authorFor(v.side,c,cfg),date:day});
@@ -39,7 +41,7 @@ export function createCaseImportService({db,ownerRef,configRef,now,audit,notice,
      const id='deadline-'+db.collection('caseDeadlines').doc().id;
      const {id:ignored,...event}=makeEvent(id,'deadline',advanceDate(v.date,1),caseId,{deadlineTitle:v.title,deadlineDueDate:v.date,party:v.side});
      tx.create(ref('simulationEvents',id),{...event,createdAt:now()});
-     tx.create(ref('caseDeadlines',id),{caseId,title:v.title,dueDate:v.date,party:v.side,status:'Open',source:'Judicial',eventId:id,createdAt:now()});
+     tx.create(ref('caseDeadlines',id),{caseId,title:v.title,dueDate:v.date,party:v.side,status:'Open',source:'Judicial',eventId:id,...(v.originalDate?{originalDate:v.originalDate}:{}),createdAt:now()});
     }
     if(v.templateId){
      const id=fileIds.get(v.key),relatedDocumentId=v.related?fileIds.get(v.related):null,number=documentNumber(day,seq++),author=authorFor(v.authorRole,c,cfg);
@@ -50,7 +52,7 @@ export function createCaseImportService({db,ownerRef,configRef,now,audit,notice,
     }
    }
    tx.update(configRef,{nextCaseSequence:cfg.nextCaseSequence+1,nextDocumentSequence:seq});
-   tx.create(receipt,{caseId,format:data.format,itemCount:plan.items.length,createdAt:now()});
+   tx.create(receipt,{caseId,format:data.format,itemCount:plan.items.length,...(plan.scheduleAdjustment?{scheduleAdjustment:plan.scheduleAdjustment}:{}),createdAt:now()});
    audit(tx,uid,day,'Case packet imported',c.title+' · '+plan.items.length+' related records',caseId);
    notice(tx,day,'Case packet imported: '+caseId,c.title+' · '+plan.items.length+' related records entered. Review the case record.',caseId);
    return {id:caseId,created:true};

@@ -357,6 +357,19 @@ side: Court`;
  const csvImported=await owner.call('importCase',{format:'csv',text:'record,type,title,partyA,partyB,summary,priority,body,side\ncase,Civil,"Lane, Inc. v. Bell",Lane,Bell,Disputed bill,Standard,,\nrecord,,History,,,,,"Line one\nLine ""two""",Court'});
  assert.equal(csvImported.created,true);
  assert.equal((await getDoc(doc(owner.db,'cases',csvImported.id))).data().title,'Lane, Inc. v. Bell');
+ // File uploaded later in the game: preserve the schedule intervals and original dates.
+ const lateCsv='record,type,title,partyA,partyB,summary,side,kind,date,time\ncase,Family,Late packet,A,B,Disputed parenting issues,,,,\nhearing,,Scheduling conference,,,,,Conference,2026-12-01,09:30\ndeadline,,Exchange schedules,,,,Court,,2026-12-03,';
+ const latePayload={format:'csv',text:lateCsv,schedulePolicy:'shift-past',reviewedDay:importDay};
+ await assert.rejects(owner.call('importCase',{...latePayload,reviewedDay:'2026-12-01'}),/simulation date changed/);
+ const late=(await owner.call('importCase',latePayload)).id;
+ const lateCase=(await getDoc(doc(owner.db,'cases',late))).data();assert.equal(lateCase.importScheduleAdjustment.originalFirstDate,'2026-12-01');
+ const lateDocket=(await getDocs(query(collection(owner.db,'dockets'),where('caseId','==',late)))).docs[0].data();
+ assert.equal(lateDocket.date,importDay);assert.equal(lateDocket.originalDate,'2026-12-01');
+ const lateDeadline=(await getDocs(query(collection(owner.db,'caseDeadlines'),where('caseId','==',late)))).docs[0].data();
+ assert.equal(lateDeadline.originalDate,'2026-12-03');
+ const lateRecords=(await getDocs(query(collection(owner.db,'caseDocuments'),where('caseId','==',late)))).docs;
+ assert.ok(lateRecords.some(d=>d.data().title==='Certificate of imported calendar adjustment'));
+ assert.deepEqual(await owner.call('importCase',latePayload),{id:late,created:false});
  await assert.rejects(setDoc(doc(owner.db,'caseImportReceipts','fake'),{caseId:imported.id}));
  console.log('PASS: demo-only bootstrap, authorization, immutable versions, motion ruling, seal, amendment, appellate linkage, mandate, closure, chambers tasks, compliance, prospective and already-issued verdict mandates, sentencing, automatic and recovered mandatory capital review, TXT/CSV case import with motion ruling, cascading higher-court mandate and Firestore client-write denial.');
 } finally{await Promise.all(clients.map(deleteApp));await require('firebase-admin/app').deleteApp(adminApp);}
