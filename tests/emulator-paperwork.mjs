@@ -9,6 +9,7 @@ import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/func
 import {opinionSections} from '../functions/src/appellateReview.js';
 import {hierarchyScope,hierarchyText} from '../functions/src/hierarchyPlan.js';
 import {SPECIAL_SENTENCE_CONFIRMATION,sentenceDispositionLine,controllingCustodyLine} from '../functions/src/trialDecisions.js';
+import {sourceLine,validateAwards,awardText} from '../functions/src/reliefOrders.js';
 import {templateFor} from '../functions/src/paperwork.js';
 import {verdictDirectiveText,sentencingVerdictReference} from '../functions/src/verdictMandate.js';
 const projectId='demo-aequitas';
@@ -202,6 +203,26 @@ try{
   const decision=await issueIn(id,type==='Family'?'family-determination':'probate-determination','demo-special-'+type.toLowerCase()+'-001',{},'For claimant');
   await owner.call('updateCaseStatus',{caseId:id,status:'Closed',reason:'Written determination issued',closingDecisionId:decision.id});
   assert.equal((await getDoc(doc(owner.db,'cases',id))).data().status,'Closed');
+  if(type==='Family'){
+   const family=(await getDoc(doc(owner.db,'cases',id))).data(),source={...decision.doc,id:decision.id};
+   const reliefSections=amount=>({s1:sourceLine(source),s2:awardText(validateAwards([{issue:'Support',kind:'Child support',from:'Interested party',to:'Applicant',amount,share:'',frequency:'Monthly',effective:'2027-02-05',duration:'Until modified by further order',terms:'Payment on the fifth day of each month.'}],family,source)),s3:'Implements the existing determination.'});
+   const relief=await issueIn(id,'relief-order','demo-permanent-relief-order',reliefSections('1250.25'));
+   assert.equal(relief.doc.reliefRecord.awards[0].amountCents,125025);
+   assert.equal(relief.doc.reliefRecord.decisionId,decision.id);
+   assert.equal((await getDoc(doc(owner.db,'documentRevisions',relief.id+'-v3'))).data().reliefRecord.awards[0].amountCents,125025);
+   const payload={...make(templateFor('relief-order')),caseId:id,templateId:'relief-order',sections:reliefSections('1500')};
+   const duplicate=await owner.call('createFormalDocument',{...payload,requestId:'demo-duplicate-relief-order'});
+   await assert.rejects(owner.call('transitionFormalDocument',{id:duplicate.id,version:1,action:'sign',confirm:true}),/amendment/);
+   const amendment=await owner.call('createFormalDocument',{...payload,supersedesId:relief.id,requestId:'demo-amended-relief-order'});
+   await assert.rejects(other.call('transitionFormalDocument',{id:amendment.id,version:1,action:'sign',confirm:true}));
+   await owner.call('transitionFormalDocument',{id:amendment.id,version:1,action:'sign',confirm:true});
+   await owner.call('transitionFormalDocument',{id:amendment.id,version:2,action:'publish',confirm:true});
+   assert.equal((await getDoc(doc(owner.db,'caseDocuments',amendment.id))).data().reliefRecord.awards[0].amountCents,150000);
+   const prior=(await getDoc(doc(owner.db,'caseDocuments',relief.id))).data();
+   assert.equal(prior.supersededById,amendment.id);assert.equal(prior.reliefRecord.awards[0].amountCents,125025);
+   assert.equal((await getDoc(doc(owner.db,'cases',id))).data().status,'Closed');
+   assert.equal((await getDoc(doc(owner.db,'caseDocuments',decision.id))).data().version,decision.doc.version);
+  }
  }
  for(const legacy of [false,true]){
   const tag=legacy?'existing':'new',trialCase=(await owner.call('createCase',{type:'Criminal',courtId:'district',title:'State v. Demo '+tag,summary:'Fictional verdict implementation test.',partyA:'State',partyB:'Demo '+tag,priority:'Standard'})).id;

@@ -2,6 +2,9 @@
 // interface-only: they never enter a formal document automatically.
 const g=(question,include,example,warning='')=>({question,include,example,warning});
 const guides={
+ 'Controlling determination':g('Which issued determination authorizes this relief?','Preserve the exact document number and revision populated from Decisions.','Determination: [document number] · revision [revision]','Do not change the controlling record; return to Decisions if it is no longer current.'),
+ 'Specific relief awarded':g('What precise relief must be carried out?','Use the numbered relief fields from Decisions: parties, amount, schedule, effective date, duration and terms.','Relief item [number]: [amount, recipient, schedule and terms]','Preserve the generated field labels. Return to Decisions to prepare structured awards; no amount is inferred from prose.'),
+ 'Findings and implementation directions':g('How do these terms implement the issued determination?','Explain the supported amounts, conditions, duration and any implementation or review directions.','The Court orders [specific terms] because [record-supported reason].'),
  'Grounds for dismissal':g('Why should the entire case be dismissed?','Identify the procedural basis and applicable fictional authority; distinguish a dismissal from a merits verdict.','“Dismissal is considered on the ground of [specified reason].”'),
  'Further directions':g('What should the clerk and parties do next?','Record any remaining directions and address pending matters before case closure. Do not invent new obligations.','“The clerk shall retain the record and review [remaining proceedings] before closure.”'),
  'Petitions and interests before the court':g('Which family petitions and interests are before the Court?','Identify the parties, each requested arrangement, and the relevant prior order.','[Party] requests [arrangement] concerning [interest].'),
