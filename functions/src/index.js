@@ -7,6 +7,7 @@ import {createAdministrationService,eligibleClosingInstrument} from './administr
 import {createAppellateService,LOCKED_TEMPLATES} from './appellateService.js';
 import {validateTrialInstrument,validateTrialClosure,trialVerdictPatch,TRIAL_ENDING_TEMPLATES,isCapitalSentence} from './trialDecisions.js';
 import {activeAppellateVerdict,validateAppellateSentencing} from './verdictMandate.js';
+import {validateReliefOrder} from './reliefOrders.js';
 import {createCaseImportService} from './caseImportService.js';
 import {createLitigationService} from './litigationService.js';
 import {PROCEEDING_KINDS,COUNSEL_PROFILES} from './simulation.js';
@@ -278,6 +279,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
   const [cs,related,previous]=await Promise.all([tx.get(caseRef),readRelated(tx,d.relatedDocumentId),readRelated(tx,d.supersedesId)]);
   const c=required(cs), day=cfg.simulationDate;
   const reason=['return','discard','withdraw','seal','unseal'].includes(action)?input(()=>bounded(data.reason,'Reason',3000)):'';
+  let reliefRecord=null;
   if(['sign','publish'].includes(action)){
     if(data.confirm!==true)throw new HttpsError('invalid-argument','Confirm the saved document before proceeding.');
     input(()=>validateDraft(d,t,c,true));
@@ -291,6 +293,11 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       if(c.hierarchyEffect&&c.hierarchyEffect.mandateId===c.remandMandateId&&!(d.sections?.s1||'').includes(c.hierarchyEffect.mandateNumber))throw new HttpsError('failed-precondition','Identify the controlling hierarchy mandate '+c.hierarchyEffect.mandateNumber+' in the first section.');
       const records=await tx.get(db.collection('caseDocuments').where('caseId','==',c.number));
       input(()=>validateTrialInstrument(d,c,records.docs.map(x=>({...x.data(),id:x.id}))));
+    }
+    if(t.id==='relief-order'){
+      const [records,appeals,hearings]=await Promise.all([tx.get(db.collection('caseDocuments').where('caseId','==',c.number)),tx.get(db.collection('appeals').where('sourceCaseId','==',c.number)),tx.get(db.collection('hearings').where('caseId','==',c.number))]);
+      if(hearings.docs.some(h=>h.data().state!=='Concluded'))throw new HttpsError('failed-precondition','Conclude active courtroom sessions before issuing relief.');
+      reliefRecord=input(()=>validateReliefOrder(d,c,records.docs.map(x=>({...x.data(),id:x.id})),appeals.docs.map(x=>x.data())));
     }
     if(t.id==='case-dismissal'){
       const [hearings,appeals]=await Promise.all([tx.get(db.collection('hearings').where('caseId','==',c.number)),tx.get(db.collection('appeals').where('sourceCaseId','==',c.number))]);
@@ -319,7 +326,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
     }
   }
   const appellatePublication=action==='publish'?await appellate.preparePublication(tx,d,c,cfg):null;
-  const next={...d,version:d.version+1,updatedDate:day};
+  const next={...d,version:d.version+1,updatedDate:day,...(reliefRecord?{reliefRecord}:{})};
   const capitalRegistration=action==='publish'&&isCapitalSentence(d)?await appellate.prepareCapitalAppeal(tx,{...next,state:'Issued',filedDate:day},c,cfg,{prospective:true}):null;
   let label='',mandateEffect=null,capitalAppeal=null;
   switch(action){
@@ -327,7 +334,7 @@ export const transitionFormalDocument=signed(async(data,uid)=>db.runTransaction(
       if(!isJudicial(t))throw new HttpsError('failed-precondition','Only a judicial instrument is signed by the judge.');
       next.state='Signed';next.signature={name:c.assignedJudgeName||cfg.judgeName,date:day,revision:d.revision};next.author=c.assignedJudgeName||cfg.judgeName;label='Judicial instrument signed';break;
     case 'return':
-      next.state='Draft';next.signature=null;label='Returned to draft';break;
+      next.state='Draft';next.signature=null;if(t.id==='relief-order')next.reliefRecord=null;label='Returned to draft';break;
     case 'discard':
       next.state='Discarded';label='Draft discarded';break;
     case 'publish':
