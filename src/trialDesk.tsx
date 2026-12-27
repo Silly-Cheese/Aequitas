@@ -6,6 +6,8 @@ import {DismissalMandateActions,HierarchyCasePanel,CapitalReviewPanel} from './a
 import {VERDICT_CHANGE_OUTCOMES} from '../functions/src/verdictMandate.js';
 import type {AppealRecord,CaseRecord,DocumentRecord,Evidence,Hearing,Witness} from './types';
 import {niceDate} from './types';
+import {ReliefDesk} from './reliefDesk';
+import {reliefSource,relevantOrder,reliefPaused} from '../functions/src/reliefOrders.js';
 import type {PaperSelection} from './paperwork';
 type Open=(s:PaperSelection)=>void;
 const scenarios:Record<string,{issue:string;question:string}>={
@@ -50,7 +52,7 @@ function RecordReview({c,docs,evidence,witnesses,hearings,open,openHearing}:{c:C
  <h3>Filed instruments</h3>{docs.filter(d=>!d.supersededById&&(!d.state||['Filed','Issued'].includes(d.state))&&d.category!=='Chambers note').map(d=><button key={d.id} className="decision-file" onClick={()=>open({id:d.id})}><FileText size={14}/><span>{d.title}<small>{d.documentNumber||d.type}</small></span></button>)}
  </div></aside>
 }
-export function TrialDesk({c,docs,evidence,witnesses,hearings,appeals,open,openCase,openHearing,closeCase}:{c:CaseRecord;appeals:AppealRecord[];openCase:(id:string,tab?:string)=>void;docs:DocumentRecord[];evidence:Evidence[];witnesses:Witness[];hearings:Hearing[];open:Open;openHearing:(id:string)=>void;closeCase:()=>void}){
+export function TrialDesk({c,docs,evidence,witnesses,hearings,appeals,day,open,openCase,openHearing,closeCase}:{c:CaseRecord;day:string;appeals:AppealRecord[];openCase:(id:string,tab?:string)=>void;docs:DocumentRecord[];evidence:Evidence[];witnesses:Witness[];hearings:Hearing[];open:Open;openHearing:(id:string)=>void;closeCase:()=>void}){
  const [mode,setMode]=useState<'determination'|'dismissal'>('determination');
  const caseDocs=docs.filter(d=>d.caseId===c.id),profile=profiles[c.type],state=trialState(c,caseDocs),directed=activeAppellateVerdict(c);
  if(!profile)return null;
@@ -61,10 +63,11 @@ export function TrialDesk({c,docs,evidence,witnesses,hearings,appeals,open,openC
  const dismissal=finals.find(d=>d.templateId==='case-dismissal'),dismissalDraft=draftFor(currentDrafts,'case-dismissal'),canDismiss=canDecide&&!directed&&!caseDocs.some(d=>d.state==='Issued'&&!d.supersededById&&TRIAL_ENDING_TEMPLATES.includes(d.templateId||''))&&!(c.sentenceRemand&&c.remandMandateId===c.sentenceRemand.mandateId);
  const dismissalAppeal=dismissal&&appeals.find(a=>!a.hierarchyResolution&&!a.higherReview&&a.sourceCaseId===c.id&&a.caseId===c.remandFromId&&a.mandateId===c.remandMandateId&&a.sourceDecisionId===dismissal.id&&a.stage==='Mandate issued'&&VERDICT_CHANGE_OUTCOMES.includes(a.outcome||''));
  const sent=directed?caseDocs.find(d=>d.id===directed.sentencingId):state.sentence;
+ const reliefBasis=reliefSource(c,caseDocs,appeals),reliefDone=!!reliefBasis&&!reliefPaused(c,appeals)&&caseDocs.filter(d=>d.state==='Issued'&&!d.supersededById&&relevantOrder(d,reliefBasis)).length===1;
  const capital=caseDocs.find(d=>d.state==='Issued'&&!d.supersededById&&isCapitalSentence(d)),capitalPending=!!capital&&!appeals.some(a=>a.sourceCaseId===c.id&&a.sourceDecisionId===capital.id&&a.stage==='Mandate issued');
  return <div className="decision-workspace"><div className="decision-main">
  <section className="decision-hero"><div className="decision-hero-icon"><Gavel size={28}/></div><div><h2>{dismissal||canDismiss&&mode==='dismissal'?'Dismissal ruling':profile.title}</h2><p>{c.title} · {c.number}</p><small>{profile.authority}</small></div></section>
- <div className="decision-steps">{['Review record','Enter determination',...(penalCase(c)?['Sentencing (if convicted)']:['Set relief']),'Case closure'].map((step,i)=><div key={step} className={(i===0||i===1&&finals.length||i===2&&sent||i===3&&c.status==='Closed')?'done':''}><span>{i+1}</span>{step}</div>)}</div>
+ <div className="decision-steps">{['Review record','Enter determination',...(penalCase(c)?['Sentencing (if convicted)']:['Set relief']),'Case closure'].map((step,i)=><div key={step} className={(i===0||i===1&&finals.length||i===2&&(sent||reliefDone)||i===3&&c.status==='Closed')?'done':''}><span>{i+1}</span>{step}</div>)}</div>
  <CapitalReviewPanel c={c} appeals={appeals} docs={docs} open={open} openCase={openCase}/>
  <HierarchyCasePanel c={c} appeals={appeals} docs={docs} open={open} openCase={openCase}/>
  {retrialPending&&<p className="ap-note">A new trial has been ordered. Complete the scheduled trial in the Courtroom before entering a new decision.</p>}
@@ -81,6 +84,7 @@ export function TrialDesk({c,docs,evidence,witnesses,hearings,appeals,open,openC
  {dismissal&&!dismissalAppeal&&<div className="decision-complete"><CheckCircle2 size={24}/><div><strong>{dismissal.disposition||'Case dismissed'}</strong><p>{c.status==='Closed'?'The case is closed.': 'The dismissal order is issued. Resolve remaining proceedings and motions before closing the case.'} {penalCase(c)?'No conviction or sentence is entered by this ruling.':''}</p></div><button className="btn secondary" onClick={()=>open({id:dismissal.id})}>Read dismissal order</button></div>}
  {verdict?.disposition==='Not guilty'&&<div className="decision-complete"><CheckCircle2 size={24}/><div><strong>Acquittal entered</strong><p>No sentencing is authorized under this verdict.</p></div></div>}
  {sent&&<div className="decision-complete"><CheckCircle2 size={24}/><div><strong>{sent.title.startsWith('Judgment of sentence —')?sent.title:'Sentence issued'}</strong><p>{sent.documentNumber} · Issued. Review the sentence and remaining docket obligations.</p></div><button className="btn secondary" onClick={()=>open({id:sent.id})}>Read sentence</button></div>}
+ {!penalCase(c)&&<ReliefDesk key={c.id+':'+(reliefBasis?.id||'none')} c={c} docs={caseDocs} appeals={appeals} day={day} open={open} blocked={openHearings||retrialPending}/>}
  {canDecide&&!capitalPending&&!dismissalAppeal&&finals.length>0&&(!penalCase(c)||verdict?.disposition==='Not guilty'||sent||!verdict)&&<section className="panel"><div className="panel-body decision-result"><div><strong>Review for closure</strong><small>Complete pending hearings, motions and proposals first.</small></div><button className="btn primary" onClick={closeCase}>Review case closure <ArrowRight size={16}/></button></div></section>}
  </div><RecordReview c={c} docs={caseDocs} evidence={evidence.filter(e=>e.caseId===c.id)} witnesses={witnesses.filter(w=>w.caseId===c.id)} hearings={hearings.filter(h=>h.caseId===c.id)} open={open} openHearing={openHearing}/></div>
 }
